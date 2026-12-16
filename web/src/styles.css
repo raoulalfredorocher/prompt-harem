@@ -330,3 +330,13 @@ textarea.mono { font: 0.9rem/1.6 var(--font-mono); }
 .att-link { color: var(--primary); text-decoration: none; font-weight: 600; font-size: 0.9rem; background: var(--primary-soft); padding: 4px 12px; border-radius: 999px; }
 .att-link:hover { text-decoration: underline; }
 @media (max-width: 640px) { .att-row { grid-template-columns: 1fr auto; } .att-row input[type=url] { grid-column: 1; } }
+
+.editor-tools { display: flex; gap: 8px; flex-wrap: wrap; }
+.version-box { background: var(--primary-soft); border-radius: 14px; padding: 14px 16px; }
+.note-input { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; background: var(--surface); }
+.meta-btn { font-size: 0.85rem; padding: 0; text-decoration: underline dotted; }
+.history-current { display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }
+.history { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.history li { border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+.history-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.history-note { font-size: 0.9rem; }

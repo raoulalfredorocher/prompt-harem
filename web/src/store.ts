@@ -1,5 +1,5 @@
 import {
-  collection, doc, onSnapshot, setDoc, updateDoc, deleteDoc, increment, writeBatch, type Unsubscribe
+  addDoc, getDocs, query, orderBy, collection, doc, onSnapshot, setDoc, updateDoc, deleteDoc, increment, writeBatch, type Unsubscribe
 } from 'firebase/firestore';
 import { db } from './firebase';
 import { normalizeTemplate, type PromptTemplate } from '../../shared/core';
@@ -50,4 +50,25 @@ export async function importPrompts(items: PromptTemplate[]): Promise<void> {
     for (const p of items.slice(i, i + 400)) batch.set(doc(col, p.id || newId()), clean(p));
     await batch.commit();
   }
+}
+
+export interface VersionSnapshot extends PromptTemplate {
+  versionId: string;
+  savedAt: number;
+  note: string;
+}
+
+/** Archivia la versione corrente nello storico e salva la nuova. */
+export async function saveAsNewVersion(prev: PromptTemplate, next: PromptTemplate, note: string): Promise<void> {
+  const { embedding: _e, embeddingModel: _m, ...snapshot } = clean(prev) as PromptTemplate;
+  await addDoc(collection(db, 'prompts', prev.id, 'versions'), { ...snapshot, savedAt: Date.now(), note });
+  await savePrompt(next);
+}
+
+export async function listVersions(id: string): Promise<VersionSnapshot[]> {
+  const snap = await getDocs(query(collection(db, 'prompts', id, 'versions'), orderBy('savedAt', 'desc')));
+  return snap.docs.map((d) => {
+    const data = d.data();
+    return { ...normalizeTemplate(id, data), versionId: d.id, savedAt: Number(data.savedAt), note: String(data.note ?? '') };
+  });
 }

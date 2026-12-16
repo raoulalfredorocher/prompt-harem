@@ -9,9 +9,10 @@ interface Props {
   onCopy: () => void;
   onFavorite: () => void;
   onTag: (t: string) => void;
+  onHistory: () => void;
 }
 
-export function PromptCard({ p, onUse, onEdit, onCopy, onFavorite, onTag }: Props) {
+export function PromptCard({ p, onUse, onEdit, onCopy, onFavorite, onTag, onHistory }: Props) {
   return (
     <article className={`card type-${p.type}`}>
       <div className="card-top">
@@ -46,7 +47,7 @@ export function PromptCard({ p, onUse, onEdit, onCopy, onFavorite, onTag }: Prop
       )}
       <footer className="card-foot">
         <span className={`status status-${p.status}`}>{p.status === 'validato' ? 'Validato' : 'Bozza'}</span>
-        <span className="meta">v{p.version}</span>
+        <button className="link-btn meta-btn" onClick={onHistory} title="Storico versioni">v{p.version}</button>
         <span className="meta">{p.usageCount} {p.usageCount === 1 ? 'utilizzo' : 'utilizzi'}</span>
         {p.variables.length > 0 && <span className="meta">{p.variables.length} variabili</span>}
         <span className="spacer" />

@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import { auth, googleProvider, isConfigured } from './firebase';
+import { saveAsNewVersion, type VersionSnapshot } from './store';
+import { HistoryModal } from './components/HistoryModal';
 import { subscribePrompts, savePrompt, deletePrompt, toggleFavorite, bumpUsage, importPrompts, newId } from './store';
 import { embedDocument, embedQuery, semanticEnabled } from './api';
 import {
   FRAMEWORKS, TYPES, applyFilters, rankByQuery, sortItems, decodeEmbedding, embeddingText, normalizeTemplate,
-  EMBEDDING_MODEL, type Filters, type PromptTemplate, type SortKey
+  EMBEDDING_MODEL, bumpVersion, type Filters, type PromptTemplate, type SortKey
 } from '../../shared/core';
 import { Logo } from './components/Logo';
 import { PromptCard } from './components/PromptCard';
@@ -46,6 +48,7 @@ export default function App() {
 
   const [editing, setEditing] = useState<{ p: PromptTemplate; isNew: boolean } | null>(null);
   const [using, setUsing] = useState<PromptTemplate | null>(null);
+  const [history, setHistory] = useState<PromptTemplate | null>(null);
   const [toast, setToast] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
   const [view, setView] = useState<'catalog' | 'guide'>('catalog');
@@ -148,7 +151,35 @@ export default function App() {
     notify('Prompt copiato negli appunti');
   };
 
-  const handleSave = async (p: PromptTemplate) => {
+  const withEmbedding = async (next: PromptTemplate) => {
+    if (!semanticEnabled) return next;
+    try {
+      return { ...next, embedding: await embedDocument(embeddingText(next)), embeddingModel: EMBEDDING_MODEL };
+    } catch {
+      return next;
+    }
+  };
+
+  const restoreVersion = async (v: VersionSnapshot) => {
+    const current = items.find((x) => x.id === v.id);
+    if (!current) return;
+    const { versionId: _v, savedAt: _s, note: _n, ...content } = v;
+    const next = await withEmbedding({ ...content, id: current.id, favorite: current.favorite, usageCount: current.usageCount, createdAt: current.createdAt, version: bumpVersion(current.version), updatedAt: Date.now() });
+    await saveAsNewVersion(current, next, `Ripristino della v${v.version}`);
+    setHistory(null);
+    notify(`Ripristinata la v${v.version} come v${next.version}`);
+  };
+
+  const handleSave = async (p: PromptTemplate, opts: { newVersion: boolean; note: string } = { newVersion: false, note: '' }) => {
+    if (opts.newVersion) {
+      const prev = items.find((x) => x.id === p.id);
+      const next = await withEmbedding({ ...p, updatedAt: Date.now() });
+      if (prev) await saveAsNewVersion(prev, next, opts.note);
+      else await savePrompt(next);
+      setEditing(null);
+      notify(`Salvata la v${next.version}`);
+      return;
+    }
     const next: PromptTemplate = { ...p, updatedAt: Date.now() };
     if (semanticEnabled) {
       try {
@@ -221,6 +252,13 @@ export default function App() {
     try {
       for (const r of list) {
         const now = Date.now();
+        const existing = items.find((x) => x.id === r.id || x.title.trim().toLowerCase() === String(r.title).trim().toLowerCase());
+        if (existing) {
+          const merged = normalizeTemplate(existing.id, { ...existing, ...r, embedding: undefined });
+          const next = await withEmbedding({ ...merged, id: existing.id, createdAt: existing.createdAt, usageCount: existing.usageCount, version: typeof r.version === 'string' && r.version !== existing.version ? r.version : bumpVersion(existing.version), updatedAt: now });
+          await saveAsNewVersion(existing, next, String(r.versionNote ?? 'Aggiornato da JSON'));
+          continue;
+        }
         const p = normalizeTemplate(newId(), { ...r, createdAt: now, updatedAt: now });
         try {
           p.embedding = await embedDocument(embeddingText(p));
@@ -417,6 +455,7 @@ export default function App() {
                   onCopy={() => copy(p.body, p)}
                   onFavorite={() => toggleFavorite(p)}
                   onTag={toggleTag}
+                  onHistory={() => setHistory(p)}
                 />
               ))}
             </div>
@@ -432,13 +471,14 @@ export default function App() {
           categories={categories}
           allTags={allTags}
           onSave={handleSave}
+          onHistory={editing.isNew ? undefined : () => { setHistory(editing.p); setEditing(null); }}
           onDelete={editing.isNew ? undefined : async () => { await deletePrompt(editing.p.id); setEditing(null); notify('Template eliminato'); }}
           onClose={() => setEditing(null)}
         />
       )}
       {jsonOpen && (
         <Modal title="Nuovo template da JSON" onClose={() => setJsonOpen(false)} wide>
-          <p className="field-hint">Incolla un template (oggetto) o più template (elenco). Servono almeno "title" e "body"; gli altri campi sono facoltativi e li puoi modificare dopo.</p>
+          <p className="field-hint">Incolla un template (oggetto) o più template (elenco). Servono almeno "title" e "body". Se esiste già un template con lo stesso titolo, diventa la sua nuova versione e quella attuale va nello storico.</p>
           <textarea className="mono json-input" rows={16} value={jsonText} onChange={(e) => setJsonText(e.target.value)} placeholder='{ "title": "…", "body": "…" }' autoFocus />
           {jsonError && <p className="error">{jsonError}</p>}
           <div className="modal-actions">
@@ -448,6 +488,7 @@ export default function App() {
           </div>
         </Modal>
       )}
+      {history && <HistoryModal p={items.find((x) => x.id === history.id) ?? history} onRestore={restoreVersion} onClose={() => setHistory(null)} />}
       {using && <UseModal p={using} onClose={() => setUsing(null)} onCopied={(text) => { copy(text, using); setUsing(null); }} />}
       {toast && <div className="toast" role="status">{toast}</div>}
     </div>

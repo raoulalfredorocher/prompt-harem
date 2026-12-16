@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import {
-  FRAMEWORKS, TYPES, syncVariables, slugify,
+  FRAMEWORKS, TYPES, syncVariables, slugify, bumpVersion, normalizeTemplate,
   type PromptTemplate, type PromptVariable
 } from '../../../shared/core';
 import { Modal } from './Modal';
@@ -10,17 +10,35 @@ interface Props {
   isNew: boolean;
   categories: string[];
   allTags: string[];
-  onSave: (p: PromptTemplate) => Promise<void>;
+  onSave: (p: PromptTemplate, opts: { newVersion: boolean; note: string }) => Promise<void>;
+  onHistory?: () => void;
   onDelete?: () => Promise<void>;
   onClose: () => void;
 }
 
-export function EditorModal({ initial, isNew, categories, allTags, onSave, onDelete, onClose }: Props) {
+export function EditorModal({ initial, isNew, categories, allTags, onSave, onDelete, onHistory, onClose }: Props) {
   const [p, setP] = useState<PromptTemplate>(initial);
   const [tagInput, setTagInput] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [newVersion, setNewVersion] = useState(!isNew);
+  const [note, setNote] = useState('');
+  const [jsonOpen, setJsonOpen] = useState(false);
+  const [json, setJson] = useState('');
+
+  const applyJson = () => {
+    try {
+      const raw = JSON.parse(json) as Record<string, unknown>;
+      const merged = normalizeTemplate(p.id, { ...p, ...raw });
+      setP({ ...merged, id: p.id, createdAt: p.createdAt, usageCount: p.usageCount, embedding: p.embedding, embeddingModel: p.embeddingModel });
+      setJsonOpen(false);
+      setJson('');
+      setError('');
+    } catch (e) {
+      setError(`JSON non valido: ${e instanceof Error ? e.message : e}`);
+    }
+  };
 
   const set = <K extends keyof PromptTemplate>(k: K, v: PromptTemplate[K]) => setP((cur) => ({ ...cur, [k]: v }));
 
@@ -44,7 +62,7 @@ export function EditorModal({ initial, isNew, categories, allTags, onSave, onDel
     setSaving(true);
     setError('');
     try {
-      await onSave({ ...p, attachments: p.attachments.filter((a) => /^https?:\/\//.test(a.url.trim())).map((a) => ({ label: a.label.trim() || a.url.trim(), url: a.url.trim() })), title: p.title.trim(), slug: slugify(p.title), category: p.category.trim() });
+      await onSave({ ...p, version: newVersion && !isNew ? bumpVersion(initial.version) : p.version, attachments: p.attachments.filter((a) => /^https?:\/\//.test(a.url.trim())).map((a) => ({ label: a.label.trim() || a.url.trim(), url: a.url.trim() })), title: p.title.trim(), slug: slugify(p.title), category: p.category.trim() }, { newVersion: newVersion && !isNew, note: note.trim() });
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
       setSaving(false);
@@ -54,6 +72,19 @@ export function EditorModal({ initial, isNew, categories, allTags, onSave, onDel
   return (
     <Modal title={isNew ? 'Nuovo template' : 'Modifica template'} onClose={onClose} wide>
       <form className="editor" onSubmit={submit}>
+        {!isNew && (
+          <div className="editor-tools">
+            <button type="button" className="btn btn-ghost" onClick={() => setJsonOpen(!jsonOpen)}>Aggiorna da JSON</button>
+            {onHistory && <button type="button" className="btn btn-ghost" onClick={onHistory}>Storico versioni</button>}
+          </div>
+        )}
+        {jsonOpen && (
+          <div className="form-section">
+            <span className="field-hint">Incolla il JSON con i campi da aggiornare: sostituiscono quelli attuali nel modulo. Controlla e poi salva.</span>
+            <textarea className="mono json-input" rows={8} value={json} onChange={(e) => setJson(e.target.value)} placeholder='{ "body": "…", "version": "2.0" }' />
+            <button type="button" className="btn btn-primary" style={{ alignSelf: 'flex-start' }} onClick={applyJson} disabled={!json.trim()}>Applica al modulo</button>
+          </div>
+        )}
         <section className="form-section">
           <label className="field">
             <span className="field-label">Titolo</span>
@@ -179,6 +210,16 @@ export function EditorModal({ initial, isNew, categories, allTags, onSave, onDel
             </label>
           </div>
         </section>
+
+        {!isNew && (
+          <section className="form-section version-box">
+            <label className="check">
+              <input type="checkbox" checked={newVersion} onChange={(e) => setNewVersion(e.target.checked)} />
+              Salva come nuova versione (v{bumpVersion(initial.version)}): la v{initial.version} resta nello storico
+            </label>
+            {newVersion && <input className="note-input" placeholder="Nota di modifica, es. aggiunti vincoli di stile" value={note} onChange={(e) => setNote(e.target.value)} />}
+          </section>
+        )}
 
         {error && <p className="error">{error}</p>}
 

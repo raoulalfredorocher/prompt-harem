@@ -79,6 +79,12 @@ export function renderPrompt(
   return { text, missing: [...missing] };
 }
 
+/** Incrementa la versione principale: "1.2" → "2.0", "3" → "4.0". */
+export function bumpVersion(v: string): string {
+  const major = parseInt(v, 10);
+  return `${Number.isFinite(major) ? major + 1 : 2}.0`;
+}
+
 export function slugify(s: string): string {
   return s
     .normalize('NFD')

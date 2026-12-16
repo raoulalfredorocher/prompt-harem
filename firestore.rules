@@ -20,6 +20,11 @@ service cloud.firestore {
     match /prompts/{id} {
       allow read, delete: if isOwner();
       allow create, update: if isOwner() && validTemplate(request.resource.data);
+
+      // Storico delle versioni precedenti (immutabile)
+      match /versions/{v} {
+        allow read, create, delete: if isOwner();
+      }
     }
 
     match /config/{id} {

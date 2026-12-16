@@ -10,80 +10,16 @@ Catalogo personale di prompt, skill e capability: web app installabile (PWA) per
 | Logica comune (modello dati, ricerca, variabili) | — | `shared/` |
 | Deploy automatico | GitHub Actions | `.github/workflows/` |
 
-## Configurazione iniziale (una volta sola)
+## Deploy
 
-Servono circa 30 minuti. Annota i valori indicati con **→** : li inserirai su GitHub al passo 6.
+App: <https://prompt-harem.web.app>. Ogni push su `main` la ripubblica su Firebase Hosting (workflow `deploy-web.yml`, secret `FIREBASE_SERVICE_ACCOUNT_PROMPT_HAREM`).
 
-### 1. Progetto Firebase
-1. Apri <https://console.firebase.google.com> e scegli **Crea un progetto**. Nome: `prompt-harem` (Google aggiunge un suffisso). Disattiva Google Analytics.
-   **→ FIREBASE_PROJECT_ID**: l'ID mostrato sotto il nome (es. `prompt-harem-a1b2c`).
-2. Il piano resta **Spark**: non collegare carte.
-3. Menu **Build › Firestore Database › Crea database**: modalità *produzione*, località `eur3 (europe-west)`.
-4. Menu **Build › Authentication › Inizia › Sign-in method › Google › Abilita**, indica la tua email di assistenza e salva.
-5. **Impostazioni progetto (ingranaggio) › Generali › Le tue app › icona Web `</>`**. Nome `web`, *non* spuntare Hosting qui. Dalla configurazione mostrata copia:
-   **→ FIREBASE_API_KEY** (`apiKey`) e **→ FIREBASE_APP_ID** (`appId`).
-6. Menu **Build › Hosting › Inizia**: premi *Avanti* fino alla fine (i comandi indicati non servono, li esegue GitHub).
+- La chiave Gemini per la ricerca semantica è nel documento Firestore `config/gemini`, leggibile solo dal proprietario, e limitata ai domini dell'app.
+- Le regole Firestore (`firestore.rules`, segnaposto `__OWNER_EMAIL__`) si pubblicano a mano: `firebase deploy --only firestore:rules` dopo aver sostituito il segnaposto.
 
-### 2. Service account per il deploy (GitHub → Firebase)
-1. Apri <https://console.cloud.google.com/iam-admin/serviceaccounts> e seleziona il progetto Firebase.
-2. **Crea account di servizio**: nome `github-deploy`. Ruolo: **Firebase Admin**. Fine.
-3. Apri l'account creato › **Chiavi › Aggiungi chiave › Crea nuova chiave › JSON**. Si scarica un file.
-   **→ FIREBASE_SERVICE_ACCOUNT**: l'intero contenuto del file.
+## Uso da altre applicazioni (non ancora attivo)
 
-### 3. Service account per il Worker (lettura del catalogo)
-1. Stessa pagina, **Crea account di servizio**: nome `prompt-harem-worker`. Ruolo: **Cloud Datastore User** (solo lettura/scrittura documenti, nessun accesso amministrativo).
-2. Crea una chiave JSON come sopra.
-   **→ WORKER_SERVICE_ACCOUNT**: l'intero contenuto del file.
-3. Cancella i due file JSON dal computer dopo averli copiati su GitHub.
-
-### 4. Chiave Gemini (ricerca semantica)
-1. Apri <https://aistudio.google.com/apikey> › **Create API key** › seleziona il progetto Firebase.
-   **→ GEMINI_API_KEY**.
-2. Nota: sul piano gratuito Google può usare i contenuti inviati per migliorare i propri prodotti. Non salvare nel catalogo prompt con dati riservati di clienti.
-
-### 5. Cloudflare
-1. Registrati su <https://dash.cloudflare.com/sign-up> (piano Free, nessuna carta).
-2. **Workers & Pages**: alla prima apertura scegli il sottodominio `*.workers.dev` (es. `raoul`).
-3. Copia l'**Account ID** dalla colonna destra di *Workers & Pages* o dall'URL.
-   **→ CLOUDFLARE_ACCOUNT_ID**.
-4. Profilo › **API Tokens › Create Token › modello "Edit Cloudflare Workers" › Use template**. *Account Resources*: il tuo account; *Zone Resources*: All zones. Crea e copia.
-   **→ CLOUDFLARE_API_TOKEN**.
-5. L'URL del Worker sarà `https://prompt-harem.<sottodominio>.workers.dev`.
-   **→ WORKER_URL**.
-
-### 6. GitHub
-Nel repository: **Settings › Secrets and variables › Actions**.
-
-Scheda **Secrets** (*New repository secret*):
-
-| Nome | Valore |
-|---|---|
-| `OWNER_EMAIL` | l'email Google con cui accederai all'app |
-| `FIREBASE_SERVICE_ACCOUNT` | JSON del passo 2 |
-| `WORKER_SERVICE_ACCOUNT` | JSON del passo 3 |
-| `GEMINI_API_KEY` | passo 4 |
-| `CLOUDFLARE_API_TOKEN` | passo 5.4 |
-| `CLOUDFLARE_ACCOUNT_ID` | passo 5.3 |
-| `MCP_API_KEY` | una stringa casuale lunga: generala con `openssl rand -hex 32` nel Terminale del Mac |
-
-Scheda **Variables** (*New repository variable*):
-
-| Nome | Valore |
-|---|---|
-| `FIREBASE_PROJECT_ID` | passo 1.1 |
-| `FIREBASE_API_KEY` | passo 1.5 |
-| `FIREBASE_APP_ID` | passo 1.5 |
-| `WORKER_URL` | passo 5.5 |
-
-Poi **Actions** › esegui *Deploy API e MCP* e *Deploy web app e regole Firestore* (**Run workflow**). Da quel momento ogni push su `main` ripubblica in automatico.
-
-L'app sarà su `https://<FIREBASE_PROJECT_ID>.web.app`. Per installarla: Safari › Condividi › *Aggiungi alla schermata Home* (iPhone/iPad), oppure l'icona di installazione nella barra di Chrome (Mac).
-
-### 7. Primo avvio
-1. Accedi con Google.
-2. Per partire con quattro esempi: menu dell'avatar › **Importa da JSON** › `seed/esempi.json`. Poi menu › **Indicizza … template per la ricerca**.
-
-## Uso da altre applicazioni
+Il Worker in `worker/` è pronto ma non pubblicato: richiede un account Cloudflare.
 
 Tutte le chiamate richiedono `Authorization: Bearer <MCP_API_KEY>` (oppure l'header `X-API-Key`).
 

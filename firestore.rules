@@ -22,6 +22,10 @@ service cloud.firestore {
       allow create, update: if isOwner() && validTemplate(request.resource.data);
     }
 
+    match /config/{id} {
+      allow read: if isOwner();
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

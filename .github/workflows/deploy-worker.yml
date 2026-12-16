@@ -3,7 +3,7 @@ name: Deploy API e MCP (Cloudflare Worker)
 on:
   push:
     branches: [main]
-    paths: ['worker/**', 'shared/**', '.github/workflows/deploy-worker.yml']
+    paths: ['worker/**', 'shared/**', 'secrets.enc', '.github/**']
   workflow_dispatch:
 
 concurrency: deploy-worker
@@ -18,26 +18,28 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: worker/package-lock.json
-      - run: npm ci
+      - run: npm ci && npm run typecheck && npm test
         working-directory: worker
-      - run: npm run typecheck && npm test
-        working-directory: worker
+      - name: Carica i segreti cifrati
+        run: .github/scripts/load-secrets.sh
+        env:
+          SECRETS_PASSPHRASE: ${{ secrets.SECRETS_PASSPHRASE }}
+      - name: Imposta l'API key del Worker
+        run: echo "API_KEY=$MCP_API_KEY" >> "$GITHUB_ENV"
       - uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: worker
-          command: >-
-            deploy
-            --var FIREBASE_PROJECT_ID:${{ vars.FIREBASE_PROJECT_ID }}
-            --var ALLOWED_ORIGINS:https://${{ vars.FIREBASE_PROJECT_ID }}.web.app,https://${{ vars.FIREBASE_PROJECT_ID }}.firebaseapp.com,http://localhost:5173
+          command: deploy
           secrets: |
             API_KEY
             OWNER_EMAIL
             GEMINI_API_KEY
-            GCP_SERVICE_ACCOUNT
+      - name: Imposta il service account del Worker
+        working-directory: worker
         env:
-          API_KEY: ${{ secrets.MCP_API_KEY }}
-          OWNER_EMAIL: ${{ secrets.OWNER_EMAIL }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GCP_SERVICE_ACCOUNT: ${{ secrets.WORKER_SERVICE_ACCOUNT }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          jq -c . "$RUNNER_TEMP/WORKER_SERVICE_ACCOUNT.json" | npx wrangler secret put GCP_SERVICE_ACCOUNT

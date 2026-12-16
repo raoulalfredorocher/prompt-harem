@@ -527,7 +527,11 @@ export default function App() {
         </Modal>
       )}
       {history && <HistoryModal p={items.find((x) => x.id === history.id) ?? history} onRestore={restoreVersion} onClose={() => setHistory(null)} />}
-      {using && <UseModal p={using} onClose={() => setUsing(null)} onCopied={(text) => { copy(text, using); setUsing(null); }} />}
+      {using && <UseModal p={using} onClose={() => setUsing(null)} onCopied={(text) => { copy(text, using); setUsing(null); }} onOpened={(_text, prefilled) => {
+        bumpUsage(using.id).catch(() => undefined);
+        notify(prefilled ? 'Prompt aperto in Claude (copiato anche negli appunti)' : 'Prompt lungo: incolla in Claude con Cmd+V');
+        setUsing(null);
+      }} />}
       {toast && <div className="toast" role="status">{toast}</div>}
     </div>
   );

@@ -2,7 +2,12 @@ import { useMemo, useState } from 'react';
 import { renderPrompt, type PromptTemplate } from '../../../shared/core';
 import { Modal } from './Modal';
 
-export function UseModal({ p, onClose, onCopied }: { p: PromptTemplate; onClose: () => void; onCopied: (text: string) => void }) {
+// Oltre questa lunghezza (URL codificato) il prefill via ?q= non è affidabile: si ripiega sugli appunti.
+const MAX_URL = 7000;
+
+export function UseModal({ p, onClose, onCopied, onOpened }: {
+  p: PromptTemplate; onClose: () => void; onCopied: (text: string) => void; onOpened: (text: string, prefilled: boolean) => void;
+}) {
   const [values, setValues] = useState<Record<string, string>>({});
   const { text, missing } = useMemo(() => renderPrompt(p, values), [p, values]);
 
@@ -48,7 +53,14 @@ export function UseModal({ p, onClose, onCopied }: { p: PromptTemplate; onClose:
         {p.targetModel && <span className="meta">Pensato per {p.targetModel}</span>}
         <span className="spacer" />
         <button className="btn btn-ghost" onClick={onClose}>Chiudi</button>
-        <button className="btn btn-primary" onClick={() => onCopied(text)}>Copia prompt compilato</button>
+        <button className="btn btn-ghost" onClick={() => onCopied(text)}>Copia</button>
+        <button className="btn btn-primary" onClick={() => {
+          const url = `https://claude.ai/new?q=${encodeURIComponent(text)}`;
+          const prefilled = url.length <= MAX_URL;
+          navigator.clipboard.writeText(text).catch(() => undefined);
+          window.open(prefilled ? url : 'https://claude.ai/new', '_blank', 'noopener');
+          onOpened(text, prefilled);
+        }}>Apri in Claude</button>
       </div>
     </Modal>
   );

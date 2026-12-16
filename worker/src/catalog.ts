@@ -1,10 +1,6 @@
-import {
-  applyFilters, rankByQuery, renderPrompt, sortItems, encodeEmbedding, decodeEmbedding,
-  type Filters, type PromptTemplate
-} from '../../shared/core';
+import { applyFilters, rankByQuery, renderPrompt, sortItems, type Filters, type PromptTemplate } from '../../shared/core';
 import { listPrompts } from './firestore';
-import { embed } from './gemini';
-import type { Env } from './env';
+import type { Source } from './env';
 
 export interface SearchParams extends Filters {
   query?: string;
@@ -21,33 +17,23 @@ export function summary(p: PromptTemplate) {
   return {
     id: p.id, name: p.slug, title: p.title, description: p.description, type: p.type,
     framework: p.framework, category: p.category, tags: p.tags, status: p.status,
-    variables: p.variables.map((v) => v.name)
+    variables: p.variables.map((v) => v.name),
+    attachments: p.attachments
   };
 }
 
-export async function search(env: Env, params: SearchParams) {
-  const all = await listPrompts(env);
+export async function search(src: Source, params: SearchParams) {
+  const all = await listPrompts(src);
   const filtered = applyFilters(all, params);
   const limit = Math.min(Math.max(params.limit ?? 20, 1), 100);
   const q = params.query?.trim();
-  if (!q) return { mode: 'none', results: sortItems(filtered, 'recent').slice(0, limit).map((p) => ({ score: null, ...summary(p) })) };
-  let queryVec: Float32Array | undefined;
-  let mode = 'keyword';
-  if (env.GEMINI_API_KEY && filtered.some((p) => p.embedding)) {
-    try {
-      queryVec = decodeEmbedding(encodeEmbedding(await embed(env, q, 'RETRIEVAL_QUERY')));
-      mode = 'hybrid';
-    } catch {
-      // Quota Gemini esaurita o errore di rete: si ripiega sulla ricerca testuale.
-    }
-  }
-  const ranked = rankByQuery(filtered, q, queryVec).slice(0, limit);
-  return { mode, results: ranked.map((r) => ({ score: Number(r.score.toFixed(4)), ...summary(r.item) })) };
+  const list = q ? rankByQuery(filtered, q).map((r) => r.item) : sortItems(filtered, 'recent');
+  return { results: list.slice(0, limit).map(summary) };
 }
 
 /** Trova per id o per nome (slug), come lo espone MCP. */
-export async function findPrompt(env: Env, ref: string): Promise<PromptTemplate | undefined> {
-  const all = await listPrompts(env);
+export async function findPrompt(src: Source, ref: string): Promise<PromptTemplate | undefined> {
+  const all = await listPrompts(src);
   return all.find((p) => p.id === ref) ?? all.find((p) => p.slug === ref) ?? all.find((p) => mcpNames(all).get(p.id) === ref);
 }
 
@@ -62,11 +48,12 @@ export function render(p: PromptTemplate, values: Record<string, string> = {}) {
   return renderPrompt(p, values);
 }
 
-export async function facets(env: Env) {
-  const all = await listPrompts(env);
+export async function facets(src: Source) {
+  const all = await listPrompts(src);
   const uniq = (xs: string[]) => [...new Set(xs.filter(Boolean))].sort();
   return {
     total: all.length,
+    templates: all.map((p) => ({ name: p.slug, title: p.title, description: p.description, type: p.type })),
     types: uniq(all.map((p) => p.type)),
     categories: uniq(all.map((p) => p.category)),
     frameworks: uniq(all.map((p) => p.framework)),

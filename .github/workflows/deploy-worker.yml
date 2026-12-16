@@ -1,0 +1,70 @@
+# Pubblica il server MCP (Cloudflare Worker, piano gratuito) e scrive il suo indirizzo in worker-url.txt.
+# Richiede solo il secret CLOUDFLARE_API_TOKEN (modello "Edit Cloudflare Workers").
+name: Server MCP
+
+on:
+  push:
+    branches: [main]
+    paths: ['worker/**', 'shared/**', '.github/workflows/deploy-worker.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+    steps:
+      - name: Verifica token
+        id: tok
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "::notice::Secret CLOUDFLARE_API_TOKEN assente: pubblicazione saltata."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.tok.outputs.ok == 'true'
+        uses: actions/checkout@v4
+      - if: steps.tok.outputs.ok == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: worker/package-lock.json
+      - if: steps.tok.outputs.ok == 'true'
+        run: npm ci && npm test
+        working-directory: worker
+      - name: Account e sottodominio workers.dev
+        if: steps.tok.outputs.ok == 'true'
+        id: cf
+        run: |
+          api() { curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H "Content-Type: application/json" "$@"; }
+          ACC=$(api https://api.cloudflare.com/client/v4/accounts | jq -r '.result[0].id')
+          [ -n "$ACC" ] && [ "$ACC" != "null" ] || { echo "::error::Account Cloudflare non trovato"; exit 1; }
+          SUB=$(api "https://api.cloudflare.com/client/v4/accounts/$ACC/workers/subdomain" 2>/dev/null | jq -r '.result.subdomain // empty' || true)
+          if [ -z "$SUB" ]; then
+            SUB="ph-$(openssl rand -hex 4)"
+            api -X PUT "https://api.cloudflare.com/client/v4/accounts/$ACC/workers/subdomain" -d "{\"subdomain\":\"$SUB\"}" > /dev/null
+          fi
+          echo "account=$ACC" >> "$GITHUB_OUTPUT"
+          echo "url=https://prompt-harem.$SUB.workers.dev" >> "$GITHUB_OUTPUT"
+      - name: Pubblica
+        if: steps.tok.outputs.ok == 'true'
+        run: npx wrangler deploy
+        working-directory: worker
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ steps.cf.outputs.account }}
+      - name: Salva l'indirizzo
+        if: steps.tok.outputs.ok == 'true'
+        run: |
+          echo "${{ steps.cf.outputs.url }}" > worker-url.txt
+          if ! git diff --quiet -- worker-url.txt 2>/dev/null || [ -n "$(git status --porcelain worker-url.txt)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add worker-url.txt
+            git commit -m "Indirizzo del server MCP"
+            git push
+          fi

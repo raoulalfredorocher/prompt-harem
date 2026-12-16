@@ -1,7 +1,7 @@
 // Server MCP remoto (trasporto Streamable HTTP, risposte JSON, senza sessione).
-import { incrementUsage, listPrompts } from './firestore';
+import { listPrompts } from './firestore';
 import { facets, findPrompt, mcpNames, render, search, summary } from './catalog';
-import type { Env } from './env';
+import type { Source } from './env';
 
 const SUPPORTED = ['2026-07-28', '2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 
@@ -17,7 +17,7 @@ const TOOLS = [
     name: 'search_prompts',
     title: 'Cerca nel catalogo',
     description:
-      'Cerca prompt, skill e capability nel catalogo Prompt Harem descrivendo il compito da svolgere. Restituisce i template più pertinenti con id, nome e variabili.',
+      'Cerca prompt, skill e capability nel catalogo Prompt Harem descrivendo il compito da svolgere. Restituisce i template più pertinenti con id, nome, variabili e allegati. Se non trovi nulla, usa list_catalog o prompts/list e scegli tu.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -50,7 +50,7 @@ const TOOLS = [
   {
     name: 'list_catalog',
     title: 'Panoramica del catalogo',
-    description: 'Elenca categorie, framework, tag e numero di template presenti nel catalogo.',
+    description: 'Elenca tutti i template del catalogo (nome, titolo, descrizione, tipo) più categorie e framework. Utile per scegliere quando la ricerca non trova nulla.',
     inputSchema: { type: 'object', properties: {} },
     annotations: { readOnlyHint: true }
   }
@@ -64,7 +64,7 @@ function fail(id: RpcRequest['id'], code: number, message: string) {
 }
 const text = (t: string, isError = false) => ({ content: [{ type: 'text', text: t }], isError });
 
-async function handle(env: Env, req: RpcRequest, ctx: ExecutionContext): Promise<unknown> {
+async function handle(env: Source, req: RpcRequest): Promise<unknown> {
   const p = req.params ?? {};
   switch (req.method) {
     case 'initialize': {
@@ -95,8 +95,8 @@ async function handle(env: Env, req: RpcRequest, ctx: ExecutionContext): Promise
       const tpl = await findPrompt(env, String(p.name ?? ''));
       if (!tpl) return fail(req.id, -32602, `Prompt non trovato: ${p.name}`);
       const { text: body } = render(tpl, (p.arguments as Record<string, string>) ?? {});
-      ctx.waitUntil(incrementUsage(env, tpl.id).catch(() => undefined));
-      return ok(req.id, { description: tpl.description, messages: [{ role: 'user', content: { type: 'text', text: body } }] });
+      const links = tpl.attachments.length ? `\n\nAllegati di riferimento:\n${tpl.attachments.map((a) => `- ${a.label}: ${a.url}`).join('\n')}` : '';
+      return ok(req.id, { description: tpl.description, messages: [{ role: 'user', content: { type: 'text', text: body + links } }] });
     }
     case 'tools/list':
       return ok(req.id, { tools: TOOLS });
@@ -119,8 +119,7 @@ async function handle(env: Env, req: RpcRequest, ctx: ExecutionContext): Promise
           const tpl = await findPrompt(env, String(args.name ?? ''));
           if (!tpl) return ok(req.id, text(`Template non trovato: ${args.name}`, true));
           const r = render(tpl, (args.variables as Record<string, string>) ?? {});
-          ctx.waitUntil(incrementUsage(env, tpl.id).catch(() => undefined));
-          const out = { ...summary(tpl), prompt: r.text, missingVariables: r.missing };
+              const out = { ...summary(tpl), prompt: r.text, missingVariables: r.missing };
           return ok(req.id, { ...text(r.text), structuredContent: out });
         }
         if (p.name === 'list_catalog') {
@@ -137,7 +136,7 @@ async function handle(env: Env, req: RpcRequest, ctx: ExecutionContext): Promise
   }
 }
 
-export async function handleMcp(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+export async function handleMcp(request: Request, env: Source): Promise<Response> {
   if (request.method !== 'POST') {
     return new Response(null, { status: 405, headers: { Allow: 'POST' } });
   }
@@ -151,7 +150,7 @@ export async function handleMcp(request: Request, env: Env, ctx: ExecutionContex
   const responses: unknown[] = [];
   for (const msg of batch) {
     if (msg.id === undefined || msg.id === null) continue; // notifiche (es. notifications/initialized): nessuna risposta
-    responses.push(await handle(env, msg, ctx));
+    responses.push(await handle(env, msg));
   }
   if (!responses.length) return new Response(null, { status: 202 });
   return Response.json(Array.isArray(body) ? responses : responses[0]);

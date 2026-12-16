@@ -1,6 +1,7 @@
+// Lettura dell'export pubblico-ma-segreto exports/{eid}/items: nessuna credenziale nel Worker.
+// L'id dell'export (128 bit casuali) è la chiave di accesso; le regole Firestore vietano di elencare gli export.
 import { normalizeTemplate, type PromptTemplate } from '../../shared/core';
-import { getAccessToken } from './google-auth';
-import type { Env } from './env';
+import type { Source } from './env';
 
 type FsValue = Record<string, unknown>;
 
@@ -22,42 +23,34 @@ function fromFields(fields: Record<string, FsValue>): Record<string, unknown> {
   return out;
 }
 
-const base = (env: Env) =>
-  `https://firestore.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/databases/(default)/documents`;
+const base = (s: Source) =>
+  `https://firestore.googleapis.com/v1/projects/${s.env.FIREBASE_PROJECT_ID}/databases/(default)/documents/exports/${encodeURIComponent(s.eid)}`;
 
-// Cache per isolate: riduce le letture Firestore (quota Spark 50.000/giorno).
-let cache: { at: number; items: PromptTemplate[] } | undefined;
-const TTL_MS = 60_000;
+const cache = new Map<string, { at: number; items: PromptTemplate[] }>();
+const TTL_MS = 30_000;
 
-export async function listPrompts(env: Env, fresh = false): Promise<PromptTemplate[]> {
-  if (!fresh && cache && Date.now() - cache.at < TTL_MS) return cache.items;
-  const token = await getAccessToken(env);
+export class NotFound extends Error {}
+
+/** Restituisce il catalogo dell'export; NotFound se l'id non esiste. */
+export async function listPrompts(s: Source): Promise<PromptTemplate[]> {
+  const hit = cache.get(s.eid);
+  if (hit && Date.now() - hit.at < TTL_MS) return hit.items;
+  if (!/^[A-Za-z0-9_-]{20,}$/.test(s.eid)) throw new NotFound();
+  const head = await fetch(base(s));
+  if (head.status === 404 || head.status === 403) throw new NotFound();
+  if (!head.ok) throw new Error(`Firestore: ${head.status}`);
   const items: PromptTemplate[] = [];
   let pageToken = '';
   do {
-    const url = new URL(`${base(env)}/prompts`);
+    const url = new URL(`${base(s)}/items`);
     url.searchParams.set('pageSize', '300');
     if (pageToken) url.searchParams.set('pageToken', pageToken);
-    const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
-    if (!res.ok) throw new Error(`Firestore: ${res.status} ${await res.text()}`);
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`Firestore: ${res.status}`);
     const data = (await res.json()) as { documents?: { name: string; fields?: Record<string, FsValue> }[]; nextPageToken?: string };
-    for (const d of data.documents ?? []) {
-      items.push(normalizeTemplate(d.name.split('/').pop()!, fromFields(d.fields ?? {})));
-    }
+    for (const d of data.documents ?? []) items.push(normalizeTemplate(d.name.split('/').pop()!, fromFields(d.fields ?? {})));
     pageToken = data.nextPageToken ?? '';
   } while (pageToken);
-  cache = { at: Date.now(), items };
+  cache.set(s.eid, { at: Date.now(), items });
   return items;
-}
-
-export async function incrementUsage(env: Env, id: string): Promise<void> {
-  const token = await getAccessToken(env);
-  const name = `projects/${env.FIREBASE_PROJECT_ID}/databases/(default)/documents/prompts/${id}`;
-  await fetch(`${base(env)}:commit`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      writes: [{ transform: { document: name, fieldTransforms: [{ fieldPath: 'usageCount', increment: { integerValue: '1' } }] } }]
-    })
-  });
 }

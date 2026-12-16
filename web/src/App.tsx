@@ -16,6 +16,8 @@ import { EditorModal } from './components/EditorModal';
 import { UseModal } from './components/UseModal';
 import { Modal } from './components/Modal';
 import { Guide } from './components/Guide';
+import { ConnectorModal } from './components/ConnectorModal';
+import { getExportId, syncExport } from './mcpExport';
 
 function blankTemplate(): PromptTemplate {
   const now = Date.now();
@@ -55,6 +57,9 @@ export default function App() {
   const [view, setView] = useState<'catalog' | 'guide'>('catalog');
   const [newMenu, setNewMenu] = useState(false);
   const [jsonOpen, setJsonOpen] = useState(false);
+  const [connectorOpen, setConnectorOpen] = useState(false);
+  const [exportId, setExportId] = useState<string | null>(null);
+  const exportState = useRef<Map<string, string> | null>(null);
   const [jsonText, setJsonText] = useState('');
   const [jsonError, setJsonError] = useState('');
   const [jsonBusy, setJsonBusy] = useState(false);
@@ -79,6 +84,20 @@ export default function App() {
     }
     return onAuthStateChanged(auth, setUser);
   }, [demo]);
+
+  // Connettore Claude: mantiene allineata la copia del catalogo letta dal server MCP.
+  useEffect(() => {
+    if (!user || demo) return;
+    getExportId().then(setExportId).catch(() => undefined);
+  }, [user, demo]);
+
+  useEffect(() => {
+    if (!exportId || !loaded) return;
+    const t = setTimeout(() => {
+      syncExport(exportId, items, exportState.current).then((m) => { exportState.current = m; }).catch(() => undefined);
+    }, 1500);
+    return () => clearTimeout(t);
+  }, [exportId, items, loaded]);
 
   useEffect(() => {
     if (!user || demo) return;
@@ -357,6 +376,7 @@ export default function App() {
                 {semanticEnabled && missingEmbeddings > 0 && (
                   <button role="menuitem" onClick={reindex}>Indicizza {missingEmbeddings} template per la ricerca</button>
                 )}
+                <button role="menuitem" onClick={() => { setMenuOpen(false); setConnectorOpen(true); }}>Connettore Claude</button>
                 <button role="menuitem" onClick={exportJson}>Esporta backup JSON</button>
                 <button role="menuitem" onClick={() => { setMenuOpen(false); fileRef.current?.click(); }}>Importa da JSON</button>
                 <button role="menuitem" onClick={() => signOut(auth)}>Esci</button>
@@ -484,6 +504,14 @@ export default function App() {
           onHistory={editing.isNew ? undefined : () => { setHistory(editing.p); setEditing(null); }}
           onDelete={editing.isNew ? undefined : async () => { await deletePrompt(editing.p.id); setEditing(null); notify('Template eliminato'); }}
           onClose={() => setEditing(null)}
+        />
+      )}
+      {connectorOpen && exportId && (
+        <ConnectorModal
+          exportId={exportId}
+          onClose={() => setConnectorOpen(false)}
+          onRotated={(id) => { exportState.current = null; setExportId(id); }}
+          notify={notify}
         />
       )}
       {jsonOpen && (

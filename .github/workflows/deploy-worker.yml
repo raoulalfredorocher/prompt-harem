@@ -68,3 +68,11 @@ jobs:
             git commit -m "Indirizzo del server MCP"
             git push
           fi
+      - name: Verifica che il server risponda
+        if: steps.tok.outputs.ok == 'true'
+        run: |
+          U="${{ steps.cf.outputs.url }}"
+          for i in 1 2 3 4 5 6; do curl -fsS "$U/" && break || sleep 10; done
+          CODE=$(curl -s -o /dev/null -w "%{http_code}" -X POST "$U/mcp/zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz" -H "Content-Type: application/json" -d '{"jsonrpc":"2.0","id":1,"method":"prompts/list"}')
+          echo "Link non valido -> HTTP $CODE"; [ "$CODE" = "401" ]
+          curl -fsS -X POST "$U/mcp/zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz" -H "Content-Type: application/json" -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"1"}}}'

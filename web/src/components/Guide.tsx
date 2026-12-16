@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import { FRAMEWORKS_GUIDE, RULES, type Framework } from '../guide-data';
+import { FRAMEWORKS_GUIDE, type Framework } from '../guide-data';
 import { RICH } from '../guide-examples';
 import type { PromptTemplate } from '../../../shared/core';
-import { TOPICS, type Topic } from '../topics';
+import { LESSONS, type Lesson } from '../topics';
 
 const TINTS = ['#ece9f8', '#dff0e7', '#fce8da', '#e3eefa', '#f6e3ec', '#f2f0d9'];
 const INKS = ['#5a4fa0', '#2e6a52', '#985230', '#3a5f8a', '#8a3d62', '#6b6330'];
@@ -39,17 +39,7 @@ function FrameworkPage({ items, onOpen }: { items: PromptTemplate[]; onOpen: (p:
   const related = items.filter((p) => p.framework === f.id);
   return (
     <div className="guide">
-      <section className="guide-block">
-        <p className="lead">Le regole che valgono sempre, poi i framework per dare forma ai prompt. Un framework è un promemoria: scegli quello che copre ciò che serve al compito.</p>
-        <div className="rules">
-          {RULES.map((r, i) => (
-            <div key={r.title} className="rule">
-              <span className="rule-dot" style={{ background: TINTS[i % TINTS.length], color: INKS[i % INKS.length] }}>{i + 1}</span>
-              <div><strong>{r.title}.</strong> {r.text}</div>
-            </div>
-          ))}
-        </div>
-      </section>
+
 
       <section className="guide-block">
         <h2 className="guide-sub">Framework</h2>
@@ -142,59 +132,65 @@ const CHOICES = [
   { need: 'Classificare o estrarre dati in formato rigido', fw: 'Few-shot', why: 'Gli esempi fissano lo schema meglio delle regole', ex: 'Categoria e priorità delle richieste in JSON' }
 ];
 
-function Flow({ steps }: { steps: string[] }) {
-  return <Diagram f={{ id: 'flow', name: '', full: '', summary: '', when: '', example: '', parts: steps.map((st, i) => ({ key: String(i + 1), label: st, hint: '' })) }} />;
-}
-
-function TopicPage({ t }: { t: Topic }) {
+function LessonPage({ l, n, items, onOpen }: { l: Lesson; n: number; items: PromptTemplate[]; onOpen: (p: PromptTemplate) => void }) {
   return (
     <div className="guide">
-      <p className="lead">{t.intro}</p>
-      {t.cards.map((c) => (
-        <article key={c.name} className="fw-card">
-          <header><h3>{c.name}</h3></header>
-          <p>{c.what}</p>
-          {c.steps && <Flow steps={c.steps} />}
-          {(c.when || c.pro || c.con) && (
-            <div className="fw-procon">
-              {c.when && <p><strong>Quando usarla:</strong> {c.when}</p>}
-              {c.pro && <p><strong>Punto di forza:</strong> {c.pro}</p>}
-              {c.con && <p><strong>Limite:</strong> {c.con}</p>}
-            </div>
-          )}
-          {c.before && (
-            <div className="before-after">
-              <div><span className="ba-label ba-bad">Prima</span><pre className="preview">{c.before}</pre></div>
-              <div><span className="ba-label ba-good">Dopo</span><pre className="preview">{c.after}</pre></div>
-            </div>
-          )}
-          {c.why && <p><strong>Perché funziona:</strong> {c.why}</p>}
-          {c.example && (
-            <div className="fw-example">
-              <span className="field-label">Esempio reale</span>
-              {c.scenario && <p className="field-hint">{c.scenario}</p>}
-              <pre className="preview">{c.example}</pre>
-            </div>
-          )}
-        </article>
-      ))}
-      {t.note && <div className="combo"><strong>Da ricordare.</strong> {t.note}</div>}
+      <section className="lesson-intro">
+        <span className="lesson-num">Lezione {n}</span>
+        <h2 className="guide-sub">{l.title}</h2>
+        <div className="intro-grid">
+          <div><strong>Cos'è</strong><p>{l.what}</p></div>
+          <div><strong>Perché ti serve</strong><p>{l.why}</p></div>
+          <div className="intro-analogy"><strong>Un paragone</strong><p>{l.analogy}</p></div>
+        </div>
+      </section>
+      {l.framework && <FrameworkPage items={items} onOpen={onOpen} />}
+      {l.steps.length > 0 && (
+        <ol className="steps">
+          {l.steps.map((st, i) => (
+            <li key={st.title}>
+              <details open={i === 0}>
+                <summary><span className="step-num">{i + 1}</span>{st.title}</summary>
+                <div className="step-body">
+                  {st.body.map((b) => <p key={b}>{b}</p>)}
+                  {st.term && <p className="term"><strong>{st.term.word}:</strong> {st.term.def}</p>}
+                  {st.before && (
+                    <div className="before-after">
+                      <div><span className="ba-label ba-bad">Prima</span><pre className="preview">{st.before}</pre></div>
+                      <div><span className="ba-label ba-good">Dopo</span><pre className="preview">{st.after}</pre></div>
+                    </div>
+                  )}
+                  {st.example && (
+                    <div className="fw-example"><span className="field-label">Esempio</span><pre className="preview">{st.example}</pre></div>
+                  )}
+                </div>
+              </details>
+            </li>
+          ))}
+        </ol>
+      )}
+      {l.takeaway && <div className="combo"><strong>Da ricordare.</strong> {l.takeaway}</div>}
     </div>
   );
 }
 
 export function Guide({ items, onOpen }: { items: PromptTemplate[]; onOpen: (p: PromptTemplate) => void }) {
-  const [page, setPage] = useState('frameworks');
-  const topic = TOPICS.find((t) => t.id === page);
+  const [i, setI] = useState(0);
+  const go = (n: number) => { setI(n); window.scrollTo({ top: 0 }); };
+  const l = LESSONS[i];
   return (
     <div className="guide-wrap">
       <h1 className="guide-title">Prompt engineering</h1>
-      <nav className="sub-nav" aria-label="Argomenti">
-        {[{ id: 'frameworks', label: 'Framework e regole' }, ...TOPICS].map((t) => (
-          <button key={t.id} aria-current={page === t.id ? 'page' : undefined} onClick={() => { setPage(t.id); window.scrollTo({ top: 0 }); }}>{t.label}</button>
+      <nav className="sub-nav" aria-label="Lezioni">
+        {LESSONS.map((x, j) => (
+          <button key={x.id} aria-current={i === j ? 'page' : undefined} onClick={() => go(j)}>{j + 1}. {x.label}</button>
         ))}
       </nav>
-      {topic ? <TopicPage t={topic} /> : <FrameworkPage items={items} onOpen={onOpen} />}
+      <LessonPage l={l} n={i + 1} items={items} onOpen={onOpen} />
+      <div className="pager">
+        {i > 0 ? <button className="btn btn-ghost" onClick={() => go(i - 1)}>← {LESSONS[i - 1].label}</button> : <span />}
+        {i < LESSONS.length - 1 && <button className="btn btn-primary" onClick={() => go(i + 1)}>Avanti: {LESSONS[i + 1].label} →</button>}
+      </div>
     </div>
   );
 }

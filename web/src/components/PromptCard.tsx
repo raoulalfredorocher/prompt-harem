@@ -1,6 +1,6 @@
 import type { PromptTemplate } from '../../../shared/core';
 
-const TYPE_LABEL = { prompt: 'Prompt', skill: 'Skill', capability: 'Capability' } as const;
+const TYPE_LABEL = { prompt: 'Prompt Template', system: 'Prompt di sistema', skill: 'Skill', capability: 'Capability', agent: 'Agent' } as const;
 
 interface Props {
   p: PromptTemplate;

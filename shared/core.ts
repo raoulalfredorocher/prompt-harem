@@ -1,6 +1,7 @@
 // Logica condivisa tra web app e Worker: modello dati, variabili, embedding, ricerca.
 
-export type PromptType = 'prompt' | 'skill' | 'capability';
+export type PromptType = 'prompt' | 'system' | 'skill' | 'capability' | 'agent';
+export const TYPE_VALUES: PromptType[] = ['prompt', 'system', 'skill', 'capability', 'agent'];
 export type PromptStatus = 'bozza' | 'validato';
 
 export interface PromptVariable {
@@ -39,9 +40,11 @@ export interface PromptTemplate {
 
 export const FRAMEWORKS = ['RTF', 'RISEN', 'CO-STAR', 'CRISPE', 'RACE', 'CARE', 'TAG', 'APE', 'ReAct', 'CoT', 'Few-shot', 'Altro'] as const;
 export const TYPES: { value: PromptType; label: string }[] = [
-  { value: 'prompt', label: 'Prompt' },
-  { value: 'skill', label: 'Skill' },
-  { value: 'capability', label: 'Capability' }
+  { value: 'prompt', label: 'Prompt Template' },
+  { value: 'system', label: 'Prompt di sistema' },
+  { value: 'skill', label: 'Skills' },
+  { value: 'capability', label: 'Capabilities' },
+  { value: 'agent', label: 'Agents' }
 ];
 export const EMBEDDING_MODEL = 'gemini-embedding-001';
 export const EMBEDDING_DIM = 768;
@@ -269,6 +272,17 @@ export function sortItems<T extends PromptTemplate>(items: T[], key: SortKey): T
   }
 }
 
+/** Accetta anche sinonimi e plurali nell'import JSON. */
+export function normalizeType(raw: string): PromptType {
+  const t = raw.trim().toLowerCase();
+  if ((TYPE_VALUES as string[]).includes(t)) return t as PromptType;
+  if (/^(system|sistema|prompt di sistema|system prompt)/.test(t)) return 'system';
+  if (/^skill/.test(t)) return 'skill';
+  if (/^capabilit/.test(t)) return 'capability';
+  if (/^agent/.test(t)) return 'agent';
+  return 'prompt';
+}
+
 /** Normalizza un documento grezzo (Firestore o import JSON) nel modello completo. */
 export function normalizeTemplate(id: string, d: Record<string, unknown>): PromptTemplate {
   const str = (k: string, def = '') => (typeof d[k] === 'string' ? (d[k] as string) : def);
@@ -280,7 +294,7 @@ export function normalizeTemplate(id: string, d: Record<string, unknown>): Promp
     title,
     description: str('description'),
     body: str('body'),
-    type: (['prompt', 'skill', 'capability'].includes(str('type')) ? str('type') : 'prompt') as PromptType,
+    type: normalizeType(str('type')),
     framework: str('framework', 'Altro'),
     category: str('category'),
     tags: Array.isArray(d.tags) ? (d.tags as unknown[]).map(String) : [],

@@ -22,7 +22,7 @@ const TOOLS = [
       type: 'object',
       properties: {
         query: { type: 'string', description: 'Il compito da svolgere, in linguaggio naturale' },
-        type: { type: 'string', enum: ['prompt', 'skill', 'capability'] },
+        type: { type: 'string', enum: ['prompt', 'system', 'skill', 'capability', 'agent'] },
         category: { type: 'string' },
         framework: { type: 'string' },
         tags: { type: 'array', items: { type: 'string' } },

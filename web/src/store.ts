@@ -72,3 +72,7 @@ export async function listVersions(id: string): Promise<VersionSnapshot[]> {
     return { ...normalizeTemplate(id, data), versionId: d.id, savedAt: Number(data.savedAt), note: String(data.note ?? '') };
   });
 }
+
+export async function setType(id: string, type: PromptTemplate['type']): Promise<void> {
+  await updateDoc(doc(col, id), { type });
+}

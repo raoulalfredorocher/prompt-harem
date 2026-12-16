@@ -11,7 +11,7 @@ service cloud.firestore {
     function validTemplate(d) {
       return d.title is string && d.title.size() > 0 && d.title.size() <= 200
         && d.body is string && d.body.size() > 0 && d.body.size() <= 100000
-        && d.type in ['prompt', 'skill', 'capability']
+        && d.type in ['prompt', 'system', 'skill', 'capability', 'agent']
         && d.status in ['bozza', 'validato']
         && d.tags is list && d.tags.size() <= 50
         && d.usageCount is int && d.usageCount >= 0;

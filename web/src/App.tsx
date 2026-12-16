@@ -3,6 +3,7 @@ import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebas
 import { auth, googleProvider, isConfigured } from './firebase';
 import { saveAsNewVersion, type VersionSnapshot } from './store';
 import { HistoryModal } from './components/HistoryModal';
+import { setType } from './store';
 import { subscribePrompts, savePrompt, deletePrompt, toggleFavorite, bumpUsage, importPrompts, newId } from './store';
 import { embedDocument, embedQuery, semanticEnabled } from './api';
 import {
@@ -86,6 +87,14 @@ export default function App() {
       (data) => {
         setItems(data);
         setLoaded(true);
+        // Riclassificazione una tantum dei template creati prima dei nuovi tipi.
+        if (!localStorage.getItem('ph-types-v2')) {
+          localStorage.setItem('ph-types-v2', '1');
+          for (const p of data) {
+            const t = /^prompt di sistema/i.test(p.title) ? 'system' : /powerpoint/i.test(p.title) ? 'skill' : null;
+            if (t && p.type !== t) setType(p.id, t).catch(() => undefined);
+          }
+        }
       },
       (e) => {
         if (e.code === 'permission-denied') setDenied(true);

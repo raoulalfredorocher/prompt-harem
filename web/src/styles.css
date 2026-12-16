@@ -340,3 +340,9 @@ textarea.mono { font: 0.9rem/1.6 var(--font-mono); }
 .history li { border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
 .history-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .history-note { font-size: 0.9rem; }
+
+:root { --system-bg: #e3eefa; --system-ink: #3a5f8a; --agent-bg: #f6e3ec; --agent-ink: #8a3d62; }
+.card.type-system { --tint: var(--system-bg); --tint-ink: var(--system-ink); }
+.card.type-agent { --tint: var(--agent-bg); --tint-ink: var(--agent-ink); }
+.type-tab.type-system[aria-selected='true'] { background: var(--system-ink); border-color: var(--system-ink); }
+.type-tab.type-agent[aria-selected='true'] { background: var(--agent-ink); border-color: var(--agent-ink); }

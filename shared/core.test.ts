@@ -16,6 +16,13 @@ describe('core', () => {
     expect(renderPrompt({ body: '{{nome}}-{{x}}', variables: vars }, {}).text).toBe('{{nome}}-D');
   });
   it('slug', () => expect(slugify('Verbale: riunione è più!')).toBe('verbale-riunione-e-piu'));
+  it('una parola non restituisce tutto il catalogo', () => {
+    const mk = (id: string, title: string, v: number[]) => ({ ...normalizeTemplate(id, { title, body: 'testo' }), embedding: encodeEmbedding(v) });
+    const base = Array.from({ length: 8 }, (_, i) => Math.cos(i));
+    const items = [mk('m', 'Prompt template manager', base.map((x, i) => x + (i === 0 ? 0.3 : 0))), mk('a', 'Traduttore', base.map((x, i) => x + (i === 1 ? 0.6 : 0))), mk('b', 'Verbale', base.map((x, i) => x + (i === 2 ? 0.6 : 0)))];
+    const qv = decodeEmbedding(encodeEmbedding(base.map((x, i) => x + (i === 0 ? 0.3 : 0))));
+    expect(rankByQuery(items, 'manager', qv).map((r) => r.item.id)).toEqual(['m']);
+  });
   it('ricerca testuale', () => {
     const a = normalizeTemplate('a', { title: 'Verbale riunione', body: 'x' });
     const b = normalizeTemplate('b', { title: 'Post', body: 'y' });

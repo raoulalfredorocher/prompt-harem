@@ -182,18 +182,30 @@ function fold(s: string): string {
   return s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 }
 
-/** Punteggio 0..1 per corrispondenza testuale (titolo e tag pesano di più). */
+/** Vero se il termine è l'inizio di una parola del testo (evita che "ai" trovi "mai"). */
+function hasWord(text: string, term: string): boolean {
+  let i = text.indexOf(term);
+  while (i !== -1) {
+    if (i === 0 || !/[a-z0-9]/.test(text[i - 1])) return true;
+    i = text.indexOf(term, i + 1);
+  }
+  return false;
+}
+
+/** Punteggio 0..1 per corrispondenza testuale: titolo 1, tag/categoria 0.8, descrizione 0.5, testo 0.3. */
 export function keywordScore(p: PromptTemplate, query: string): number {
   const terms = fold(query).split(/\s+/).filter((t) => t.length > 1);
   if (!terms.length) return 0;
   const title = fold(p.title);
-  const meta = fold([p.description, p.category, p.tags.join(' '), p.framework, p.type].join(' '));
+  const meta = fold([p.category, p.tags.join(' '), p.framework, p.type].join(' '));
+  const desc = fold(p.description);
   const body = fold(p.body);
   let score = 0;
   for (const t of terms) {
-    if (title.includes(t)) score += 1;
-    else if (meta.includes(t)) score += 0.7;
-    else if (body.includes(t)) score += 0.4;
+    if (hasWord(title, t)) score += 1;
+    else if (hasWord(meta, t)) score += 0.8;
+    else if (hasWord(desc, t)) score += 0.5;
+    else if (hasWord(body, t)) score += 0.3;
   }
   return score / terms.length;
 }
@@ -206,8 +218,10 @@ export interface Ranked<T> {
 }
 
 /**
- * Ricerca ibrida: similarità coseno sugli embedding + corrispondenza testuale.
- * Senza embedding della query degrada a sola ricerca testuale.
+ * Ricerca ibrida. Gli embedding Gemini danno similarità alte anche tra testi scollegati (0,55-0,70),
+ * quindi la soglia semantica è relativa: un risultato passa solo se si stacca dalla media del catalogo
+ * ed è vicino al migliore. Solo le corrispondenze su titolo, tag e categoria passano sempre e vengono prima;
+ * una parola presente solo nella descrizione o nel testo non basta.
  */
 export function rankByQuery<T extends PromptTemplate>(
   items: T[],
@@ -217,23 +231,31 @@ export function rankByQuery<T extends PromptTemplate>(
 ): Ranked<T>[] {
   const q = query.trim();
   if (!q) return items.map((item) => ({ item, score: 0, keyword: 0 }));
-  const ranked: Ranked<T>[] = [];
-  for (const item of items) {
+  const ranked: Ranked<T>[] = items.map((item) => {
     const keyword = keywordScore(item, q);
     let semantic: number | undefined;
     if (queryEmbedding && item.embedding) {
-      const v = decoded?.get(item.id) ?? decodeEmbedding(item.embedding);
-      semantic = cosine(queryEmbedding, v);
+      semantic = cosine(queryEmbedding, decoded?.get(item.id) ?? decodeEmbedding(item.embedding));
     }
-    const score = semantic === undefined ? keyword : 0.75 * semantic + 0.25 * keyword;
-    ranked.push({ item, score, semantic, keyword });
+    return { item, keyword, semantic, score: 0 };
+  });
+  const sems = ranked.map((r) => r.semantic).filter((x): x is number => x !== undefined);
+  const best = sems.length ? Math.max(...sems) : 0;
+  const mean = sems.length ? sems.reduce((a, b) => a + b, 0) / sems.length : 0;
+  const std = sems.length > 1 ? Math.sqrt(sems.reduce((a, b) => a + (b - mean) ** 2, 0) / sems.length) : 0;
+  const shortQuery = q.split(/\s+/).length <= 2;
+  const strongKeyword = ranked.some((r) => r.keyword >= 0.7);
+  // Query brevi con corrispondenze esplicite: la parte semantica tiene solo risultati quasi pari al migliore.
+  const semThreshold = shortQuery && strongKeyword ? best - 0.02 : Math.max(best - 0.08, mean + std);
+  const out: Ranked<T>[] = [];
+  for (const r of ranked) {
+    const semOk = r.semantic !== undefined && sems.length > 1 && r.semantic >= semThreshold;
+    const keep = r.keyword >= 0.7 || semOk || (r.keyword > 0 && !sems.length);
+    if (!keep) continue;
+    r.score = (r.keyword >= 0.7 ? 1 : 0) + r.keyword + (r.semantic ?? 0);
+    out.push(r);
   }
-  const best = Math.max(0, ...ranked.map((r) => r.semantic ?? 0));
-  // Soglia relativa: tiene i risultati vicini al migliore, più ogni corrispondenza testuale.
-  const threshold = Math.max(0.5, best - 0.12);
-  return ranked
-    .filter((r) => r.keyword > 0 || (r.semantic !== undefined && r.semantic >= threshold))
-    .sort((a, b) => b.score - a.score);
+  return out.sort((a, b) => b.score - a.score);
 }
 
 export function sortItems<T extends PromptTemplate>(items: T[], key: SortKey): T[] {

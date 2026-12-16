@@ -322,3 +322,11 @@ textarea.mono { font: 0.9rem/1.6 var(--font-mono); }
 .term { background: var(--bg); border-radius: 12px; padding: 10px 14px; font-size: 0.95rem; }
 .pager { display: flex; justify-content: space-between; gap: 12px; padding: 32px 0 8px; flex-wrap: wrap; }
 @media (max-width: 640px) { .step-body { padding: 0 16px 16px; } }
+
+.att-row { display: grid; grid-template-columns: 1fr 2fr auto; gap: 8px; }
+.att-row input { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; min-width: 0; }
+.att-add { align-self: flex-start; padding-left: 0; }
+.attachments { display: flex; flex-wrap: wrap; gap: 8px; }
+.att-link { color: var(--primary); text-decoration: none; font-weight: 600; font-size: 0.9rem; background: var(--primary-soft); padding: 4px 12px; border-radius: 999px; }
+.att-link:hover { text-decoration: underline; }
+@media (max-width: 640px) { .att-row { grid-template-columns: 1fr auto; } .att-row input[type=url] { grid-column: 1; } }

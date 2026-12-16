@@ -9,6 +9,13 @@ export function UseModal({ p, onClose, onCopied }: { p: PromptTemplate; onClose:
   return (
     <Modal title={p.title} onClose={onClose} wide>
       {p.description && <p className="lead">{p.description}</p>}
+      {p.attachments.length > 0 && (
+        <div className="attachments">
+          {p.attachments.map((a) => (
+            <a key={a.url} href={a.url} target="_blank" rel="noopener noreferrer" className="att-link">📎 {a.label}</a>
+          ))}
+        </div>
+      )}
       {p.variables.length > 0 && (
         <div className="var-grid">
           {p.variables.map((v) => (

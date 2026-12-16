@@ -18,7 +18,7 @@ function blankTemplate(): PromptTemplate {
   const now = Date.now();
   return {
     id: newId(), slug: '', title: '', description: '', body: '', type: 'prompt', framework: 'RTF', category: '',
-    tags: [], variables: [], targetModel: '', language: 'it', exampleInput: '', exampleOutput: '', version: '1.0',
+    tags: [], variables: [], attachments: [], targetModel: '', language: 'it', exampleInput: '', exampleOutput: '', version: '1.0',
     status: 'bozza', favorite: false, usageCount: 0, createdAt: now, updatedAt: now
   };
 }

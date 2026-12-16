@@ -30,6 +30,13 @@ export function PromptCard({ p, onUse, onEdit, onCopy, onFavorite, onTag }: Prop
       <h3 className="card-title">{p.title}</h3>
       {p.description && <p className="card-desc">{p.description}</p>}
       <pre className="card-body">{p.body}</pre>
+      {p.attachments.length > 0 && (
+        <div className="attachments">
+          {p.attachments.map((a) => (
+            <a key={a.url} href={a.url} target="_blank" rel="noopener noreferrer" className="att-link">📎 {a.label}</a>
+          ))}
+        </div>
+      )}
       {p.tags.length > 0 && (
         <div className="tags">
           {p.tags.map((t) => (

@@ -20,6 +20,8 @@ export interface PromptTemplate {
   category: string;
   tags: string[];
   variables: PromptVariable[];
+  /** Link esterni (es. file su Google Drive). */
+  attachments: { label: string; url: string }[];
   targetModel: string;
   language: string;
   exampleInput: string;
@@ -265,6 +267,11 @@ export function normalizeTemplate(id: string, d: Record<string, unknown>): Promp
           description: String(v.description ?? ''),
           default: String(v.default ?? '')
         }))
+      : [],
+    attachments: Array.isArray(d.attachments)
+      ? (d.attachments as Record<string, unknown>[])
+          .map((a) => ({ label: String(a.label ?? a.url ?? ''), url: String(a.url ?? '') }))
+          .filter((a) => /^https?:\/\//.test(a.url))
       : [],
     targetModel: str('targetModel'),
     language: str('language', 'it'),

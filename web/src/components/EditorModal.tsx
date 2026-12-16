@@ -44,7 +44,7 @@ export function EditorModal({ initial, isNew, categories, allTags, onSave, onDel
     setSaving(true);
     setError('');
     try {
-      await onSave({ ...p, title: p.title.trim(), slug: slugify(p.title), category: p.category.trim() });
+      await onSave({ ...p, attachments: p.attachments.filter((a) => /^https?:\/\//.test(a.url.trim())).map((a) => ({ label: a.label.trim() || a.url.trim(), url: a.url.trim() })), title: p.title.trim(), slug: slugify(p.title), category: p.category.trim() });
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
       setSaving(false);
@@ -155,6 +155,18 @@ export function EditorModal({ initial, isNew, categories, allTags, onSave, onDel
               <span className="field-label">Esempio di output</span>
               <textarea rows={3} value={p.exampleOutput} onChange={(e) => set('exampleOutput', e.target.value)} />
             </label>
+          </div>
+          <div className="field">
+            <span className="field-label">Allegati</span>
+            <span className="field-hint">Link a file esterni, per esempio la cartella o il documento su Google Drive.</span>
+            {p.attachments.map((a, i) => (
+              <div key={i} className="att-row">
+                <input placeholder="Etichetta" value={a.label} onChange={(e) => set('attachments', p.attachments.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)))} />
+                <input type="url" placeholder="https://drive.google.com/…" value={a.url} onChange={(e) => set('attachments', p.attachments.map((x, j) => (j === i ? { ...x, url: e.target.value } : x)))} />
+                <button type="button" className="icon-btn" aria-label="Rimuovi link" onClick={() => set('attachments', p.attachments.filter((_, j) => j !== i))}>✕</button>
+              </div>
+            ))}
+            <button type="button" className="link-btn att-add" onClick={() => set('attachments', [...p.attachments, { label: '', url: '' }])}>＋ Aggiungi link</button>
           </div>
           <div className="toggles">
             <label className="check">

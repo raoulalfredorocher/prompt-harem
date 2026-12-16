@@ -1,0 +1,282 @@
+// Logica condivisa tra web app e Worker: modello dati, variabili, embedding, ricerca.
+
+export type PromptType = 'prompt' | 'skill' | 'capability';
+export type PromptStatus = 'bozza' | 'validato';
+
+export interface PromptVariable {
+  name: string;
+  description?: string;
+  default?: string;
+}
+
+export interface PromptTemplate {
+  id: string;
+  slug: string;
+  title: string;
+  description: string;
+  body: string;
+  type: PromptType;
+  framework: string;
+  category: string;
+  tags: string[];
+  variables: PromptVariable[];
+  targetModel: string;
+  language: string;
+  exampleInput: string;
+  exampleOutput: string;
+  version: string;
+  status: PromptStatus;
+  favorite: boolean;
+  usageCount: number;
+  createdAt: number;
+  updatedAt: number;
+  /** Embedding quantizzato int8, codificato base64 (vedi encodeEmbedding). */
+  embedding?: string;
+  embeddingModel?: string;
+}
+
+export const FRAMEWORKS = ['CO-STAR', 'RISEN', 'RTF', 'CRISPE', 'ReAct', 'CoT', 'Altro'] as const;
+export const TYPES: { value: PromptType; label: string }[] = [
+  { value: 'prompt', label: 'Prompt' },
+  { value: 'skill', label: 'Skill' },
+  { value: 'capability', label: 'Capability' }
+];
+export const EMBEDDING_MODEL = 'gemini-embedding-001';
+export const EMBEDDING_DIM = 768;
+
+// ---------- Variabili {{nome}} ----------
+
+const VAR_RE = /\{\{\s*([a-zA-Z_][\w.-]*)\s*\}\}/g;
+
+export function extractVariableNames(body: string): string[] {
+  const names = new Set<string>();
+  for (const m of body.matchAll(VAR_RE)) names.add(m[1]);
+  return [...names];
+}
+
+/** Allinea le variabili dichiarate a quelle presenti nel testo, conservando descrizioni e default. */
+export function syncVariables(body: string, current: PromptVariable[]): PromptVariable[] {
+  const byName = new Map(current.map((v) => [v.name, v]));
+  return extractVariableNames(body).map((name) => byName.get(name) ?? { name, description: '', default: '' });
+}
+
+export function renderPrompt(
+  tpl: Pick<PromptTemplate, 'body' | 'variables'>,
+  values: Record<string, string | undefined> = {}
+): { text: string; missing: string[] } {
+  const defaults = new Map(tpl.variables.map((v) => [v.name, v.default ?? '']));
+  const missing = new Set<string>();
+  const text = tpl.body.replace(VAR_RE, (whole, name: string) => {
+    const v = values[name];
+    if (v !== undefined && v !== '') return v;
+    const d = defaults.get(name);
+    if (d) return d;
+    missing.add(name);
+    return whole;
+  });
+  return { text, missing: [...missing] };
+}
+
+export function slugify(s: string): string {
+  return s
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 60) || 'prompt';
+}
+
+// ---------- Embedding ----------
+
+/** Testo indicizzato per la ricerca semantica. */
+export function embeddingText(p: Pick<PromptTemplate, 'title' | 'description' | 'category' | 'tags' | 'body' | 'type' | 'framework'>): string {
+  return [
+    p.title,
+    p.description,
+    `Tipo: ${p.type}. Categoria: ${p.category}. Framework: ${p.framework}.`,
+    p.tags.length ? `Tag: ${p.tags.join(', ')}` : '',
+    p.body
+  ]
+    .filter(Boolean)
+    .join('\n')
+    .slice(0, 8000);
+}
+
+function normalize(v: ArrayLike<number>): Float32Array {
+  let n = 0;
+  for (let i = 0; i < v.length; i++) n += v[i] * v[i];
+  n = Math.sqrt(n) || 1;
+  const out = new Float32Array(v.length);
+  for (let i = 0; i < v.length; i++) out[i] = v[i] / n;
+  return out;
+}
+
+function toBase64(bytes: Uint8Array): string {
+  let s = '';
+  for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+  return btoa(s);
+}
+
+function fromBase64(b64: string): Uint8Array {
+  const s = atob(b64);
+  const out = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+  return out;
+}
+
+/** Normalizza e quantizza in int8 (768 byte, ~1 KB in base64): riduce letture e CPU. */
+export function encodeEmbedding(v: ArrayLike<number>): string {
+  const n = normalize(v);
+  const q = new Int8Array(n.length);
+  for (let i = 0; i < n.length; i++) q[i] = Math.max(-127, Math.min(127, Math.round(n[i] * 127)));
+  return toBase64(new Uint8Array(q.buffer));
+}
+
+export function decodeEmbedding(b64: string): Float32Array {
+  const q = new Int8Array(fromBase64(b64).buffer);
+  return normalize(Array.from(q));
+}
+
+export function cosine(a: Float32Array, b: Float32Array): number {
+  const len = Math.min(a.length, b.length);
+  let s = 0;
+  for (let i = 0; i < len; i++) s += a[i] * b[i];
+  return s;
+}
+
+// ---------- Filtri e ricerca ----------
+
+export interface Filters {
+  type?: string;
+  category?: string;
+  framework?: string;
+  status?: string;
+  tags?: string[];
+  favoritesOnly?: boolean;
+}
+
+export type SortKey = 'relevance' | 'recent' | 'usage' | 'title' | 'favorites';
+
+export function applyFilters<T extends PromptTemplate>(items: T[], f: Filters): T[] {
+  return items.filter(
+    (p) =>
+      (!f.type || p.type === f.type) &&
+      (!f.category || p.category === f.category) &&
+      (!f.framework || p.framework === f.framework) &&
+      (!f.status || p.status === f.status) &&
+      (!f.favoritesOnly || p.favorite) &&
+      (!f.tags?.length || f.tags.every((t) => p.tags.includes(t)))
+  );
+}
+
+function fold(s: string): string {
+  return s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+}
+
+/** Punteggio 0..1 per corrispondenza testuale (titolo e tag pesano di più). */
+export function keywordScore(p: PromptTemplate, query: string): number {
+  const terms = fold(query).split(/\s+/).filter((t) => t.length > 1);
+  if (!terms.length) return 0;
+  const title = fold(p.title);
+  const meta = fold([p.description, p.category, p.tags.join(' '), p.framework, p.type].join(' '));
+  const body = fold(p.body);
+  let score = 0;
+  for (const t of terms) {
+    if (title.includes(t)) score += 1;
+    else if (meta.includes(t)) score += 0.7;
+    else if (body.includes(t)) score += 0.4;
+  }
+  return score / terms.length;
+}
+
+export interface Ranked<T> {
+  item: T;
+  score: number;
+  semantic?: number;
+  keyword: number;
+}
+
+/**
+ * Ricerca ibrida: similarità coseno sugli embedding + corrispondenza testuale.
+ * Senza embedding della query degrada a sola ricerca testuale.
+ */
+export function rankByQuery<T extends PromptTemplate>(
+  items: T[],
+  query: string,
+  queryEmbedding?: Float32Array,
+  decoded?: Map<string, Float32Array>
+): Ranked<T>[] {
+  const q = query.trim();
+  if (!q) return items.map((item) => ({ item, score: 0, keyword: 0 }));
+  const ranked: Ranked<T>[] = [];
+  for (const item of items) {
+    const keyword = keywordScore(item, q);
+    let semantic: number | undefined;
+    if (queryEmbedding && item.embedding) {
+      const v = decoded?.get(item.id) ?? decodeEmbedding(item.embedding);
+      semantic = cosine(queryEmbedding, v);
+    }
+    const score = semantic === undefined ? keyword : 0.75 * semantic + 0.25 * keyword;
+    ranked.push({ item, score, semantic, keyword });
+  }
+  const best = Math.max(0, ...ranked.map((r) => r.semantic ?? 0));
+  // Soglia relativa: tiene i risultati vicini al migliore, più ogni corrispondenza testuale.
+  const threshold = Math.max(0.5, best - 0.12);
+  return ranked
+    .filter((r) => r.keyword > 0 || (r.semantic !== undefined && r.semantic >= threshold))
+    .sort((a, b) => b.score - a.score);
+}
+
+export function sortItems<T extends PromptTemplate>(items: T[], key: SortKey): T[] {
+  const arr = [...items];
+  switch (key) {
+    case 'recent':
+      return arr.sort((a, b) => b.updatedAt - a.updatedAt);
+    case 'usage':
+      return arr.sort((a, b) => b.usageCount - a.usageCount);
+    case 'title':
+      return arr.sort((a, b) => a.title.localeCompare(b.title, 'it'));
+    case 'favorites':
+      return arr.sort((a, b) => Number(b.favorite) - Number(a.favorite) || b.updatedAt - a.updatedAt);
+    default:
+      return arr;
+  }
+}
+
+/** Normalizza un documento grezzo (Firestore o import JSON) nel modello completo. */
+export function normalizeTemplate(id: string, d: Record<string, unknown>): PromptTemplate {
+  const str = (k: string, def = '') => (typeof d[k] === 'string' ? (d[k] as string) : def);
+  const num = (k: string, def = 0) => (typeof d[k] === 'number' ? (d[k] as number) : Number(d[k] ?? def) || def);
+  const title = str('title', 'Senza titolo');
+  return {
+    id,
+    slug: str('slug') || slugify(title),
+    title,
+    description: str('description'),
+    body: str('body'),
+    type: (['prompt', 'skill', 'capability'].includes(str('type')) ? str('type') : 'prompt') as PromptType,
+    framework: str('framework', 'Altro'),
+    category: str('category'),
+    tags: Array.isArray(d.tags) ? (d.tags as unknown[]).map(String) : [],
+    variables: Array.isArray(d.variables)
+      ? (d.variables as Record<string, unknown>[]).map((v) => ({
+          name: String(v.name ?? ''),
+          description: String(v.description ?? ''),
+          default: String(v.default ?? '')
+        }))
+      : [],
+    targetModel: str('targetModel'),
+    language: str('language', 'it'),
+    exampleInput: str('exampleInput'),
+    exampleOutput: str('exampleOutput'),
+    version: str('version', '1.0'),
+    status: str('status') === 'validato' ? 'validato' : 'bozza',
+    favorite: d.favorite === true,
+    usageCount: num('usageCount'),
+    createdAt: num('createdAt', Date.now()),
+    updatedAt: num('updatedAt', Date.now()),
+    embedding: str('embedding') || undefined,
+    embeddingModel: str('embeddingModel') || undefined
+  };
+}

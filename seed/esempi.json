@@ -1,0 +1,80 @@
+[
+  {
+    "title": "Verbale di riunione in azioni",
+    "description": "Trasforma la trascrizione di una riunione in decisioni, azioni con responsabile e scadenze aperte.",
+    "body": "Sei un assistente che redige verbali operativi.\n\nTrascrizione:\n\"\"\"\n{{trascrizione}}\n\"\"\"\n\nRestituisci in {{lingua}}:\n1. Decisioni prese\n2. Azioni (cosa, chi, entro quando)\n3. Questioni aperte\nIgnora convenevoli e divagazioni.",
+    "type": "prompt",
+    "framework": "RTF",
+    "category": "Produttività",
+    "tags": ["riunioni", "sintesi", "azioni"],
+    "variables": [
+      { "name": "trascrizione", "description": "Testo integrale della riunione", "default": "" },
+      { "name": "lingua", "description": "Lingua dell'output", "default": "italiano" }
+    ],
+    "targetModel": "Qualsiasi",
+    "language": "it",
+    "version": "1.2",
+    "status": "validato",
+    "favorite": true,
+    "usageCount": 14
+  },
+  {
+    "title": "Post LinkedIn con CO-STAR",
+    "description": "Scrive un post LinkedIn professionale su un tema tecnico, con tono e pubblico definiti.",
+    "body": "# Contesto\n{{contesto}}\n\n# Obiettivo\nScrivi un post LinkedIn su {{tema}}.\n\n# Stile\nChiaro, concreto, senza hype.\n\n# Tono\nProfessionale e diretto.\n\n# Pubblico\n{{pubblico}}\n\n# Risposta\nMassimo 1.300 caratteri, un'apertura forte, chiusura con una domanda.",
+    "type": "prompt",
+    "framework": "CO-STAR",
+    "category": "Scrittura",
+    "tags": ["linkedin", "social", "comunicazione"],
+    "variables": [
+      { "name": "contesto", "description": "Chi scrive e perché", "default": "" },
+      { "name": "tema", "description": "Argomento del post", "default": "" },
+      { "name": "pubblico", "description": "A chi si rivolge", "default": "CTO e responsabili IT italiani" }
+    ],
+    "targetModel": "Claude",
+    "language": "it",
+    "version": "1.0",
+    "status": "bozza",
+    "favorite": false,
+    "usageCount": 3
+  },
+  {
+    "title": "Agente ReAct per ricerca su documenti",
+    "description": "Istruzioni di sistema per un agente che ragiona e usa strumenti di ricerca su una base documentale.",
+    "body": "Rispondi alla domanda usando il ciclo Pensiero → Azione → Osservazione.\n\nStrumenti disponibili:\n{{strumenti}}\n\nRegole:\n- Cita sempre il documento da cui prendi un'informazione.\n- Se dopo {{max_passi}} passi non hai la risposta, dichiaralo.\n\nDomanda: {{domanda}}",
+    "type": "skill",
+    "framework": "ReAct",
+    "category": "Agentic AI",
+    "tags": ["agenti", "rag", "tool-use"],
+    "variables": [
+      { "name": "strumenti", "description": "Elenco degli strumenti con firma", "default": "" },
+      { "name": "max_passi", "description": "Numero massimo di iterazioni", "default": "5" },
+      { "name": "domanda", "description": "Domanda dell'utente", "default": "" }
+    ],
+    "targetModel": "Claude, Gemini",
+    "language": "it",
+    "version": "2.0",
+    "status": "validato",
+    "favorite": false,
+    "usageCount": 7
+  },
+  {
+    "title": "Classificatore di ticket con output JSON",
+    "description": "Capability riusabile: classifica un ticket di supporto per categoria e urgenza e restituisce JSON valido.",
+    "body": "Classifica il ticket seguente.\n\nCategorie ammesse: {{categorie}}\n\nTicket:\n\"\"\"\n{{ticket}}\n\"\"\"\n\nRispondi solo con JSON: {\"categoria\": string, \"urgenza\": \"bassa\"|\"media\"|\"alta\", \"motivazione\": string}",
+    "type": "capability",
+    "framework": "RTF",
+    "category": "Automazione",
+    "tags": ["classificazione", "json", "supporto"],
+    "variables": [
+      { "name": "categorie", "description": "Elenco separato da virgole", "default": "tecnico, amministrativo, commerciale" },
+      { "name": "ticket", "description": "Testo del ticket", "default": "" }
+    ],
+    "targetModel": "Qualsiasi",
+    "language": "it",
+    "version": "1.0",
+    "status": "validato",
+    "favorite": true,
+    "usageCount": 21
+  }
+]

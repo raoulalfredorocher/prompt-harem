@@ -1,0 +1,33 @@
+import { defineConfig } from 'vite';
+import react from '@vitejs/plugin-react';
+import { VitePWA } from 'vite-plugin-pwa';
+
+export default defineConfig({
+  server: { fs: { allow: ['..'] } },
+  build: { chunkSizeWarningLimit: 1200 },
+  plugins: [
+    react(),
+    VitePWA({
+      registerType: 'autoUpdate',
+      includeAssets: ['logo.svg'],
+      manifest: {
+        name: 'Prompt Harem',
+        short_name: 'Prompt Harem',
+        description: 'Catalogo personale di prompt, skill e capability',
+        lang: 'it',
+        theme_color: '#f7f5f2',
+        background_color: '#f7f5f2',
+        display: 'standalone',
+        start_url: '/',
+        icons: [
+          { src: 'icon-192.png', sizes: '192x192', type: 'image/png' },
+          { src: 'icon-512.png', sizes: '512x512', type: 'image/png' },
+          { src: 'icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' }
+        ]
+      },
+      workbox: {
+        navigateFallbackDenylist: [/^\/__/]
+      }
+    })
+  ]
+});

@@ -1,0 +1,29 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // __OWNER_EMAIL__ viene sostituito dal workflow di deploy con il segreto OWNER_EMAIL.
+    function isOwner() {
+      return request.auth != null
+        && request.auth.token.email == '__OWNER_EMAIL__'
+        && request.auth.token.email_verified == true;
+    }
+
+    function validTemplate(d) {
+      return d.title is string && d.title.size() > 0 && d.title.size() <= 200
+        && d.body is string && d.body.size() > 0 && d.body.size() <= 100000
+        && d.type in ['prompt', 'skill', 'capability']
+        && d.status in ['bozza', 'validato']
+        && d.tags is list && d.tags.size() <= 50
+        && d.usageCount is int && d.usageCount >= 0;
+    }
+
+    match /prompts/{id} {
+      allow read, delete: if isOwner();
+      allow create, update: if isOwner() && validTemplate(request.resource.data);
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -1,0 +1,43 @@
+name: Deploy API e MCP (Cloudflare Worker)
+
+on:
+  push:
+    branches: [main]
+    paths: ['worker/**', 'shared/**', '.github/workflows/deploy-worker.yml']
+  workflow_dispatch:
+
+concurrency: deploy-worker
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: worker/package-lock.json
+      - run: npm ci
+        working-directory: worker
+      - run: npm run typecheck && npm test
+        working-directory: worker
+      - uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: worker
+          command: >-
+            deploy
+            --var FIREBASE_PROJECT_ID:${{ vars.FIREBASE_PROJECT_ID }}
+            --var ALLOWED_ORIGINS:https://${{ vars.FIREBASE_PROJECT_ID }}.web.app,https://${{ vars.FIREBASE_PROJECT_ID }}.firebaseapp.com,http://localhost:5173
+          secrets: |
+            API_KEY
+            OWNER_EMAIL
+            GEMINI_API_KEY
+            GCP_SERVICE_ACCOUNT
+        env:
+          API_KEY: ${{ secrets.MCP_API_KEY }}
+          OWNER_EMAIL: ${{ secrets.OWNER_EMAIL }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GCP_SERVICE_ACCOUNT: ${{ secrets.WORKER_SERVICE_ACCOUNT }}

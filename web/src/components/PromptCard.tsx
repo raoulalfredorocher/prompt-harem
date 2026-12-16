@@ -1,0 +1,52 @@
+import type { PromptTemplate } from '../../../shared/core';
+
+const TYPE_LABEL = { prompt: 'Prompt', skill: 'Skill', capability: 'Capability' } as const;
+
+interface Props {
+  p: PromptTemplate;
+  onUse: () => void;
+  onEdit: () => void;
+  onCopy: () => void;
+  onFavorite: () => void;
+  onTag: (t: string) => void;
+}
+
+export function PromptCard({ p, onUse, onEdit, onCopy, onFavorite, onTag }: Props) {
+  return (
+    <article className={`card type-${p.type}`}>
+      <div className="card-top">
+        <span className="badge badge-type">{TYPE_LABEL[p.type]}</span>
+        {p.framework && <span className="badge">{p.framework}</span>}
+        {p.category && <span className="card-category">{p.category}</span>}
+        <button
+          className={`star ${p.favorite ? 'on' : ''}`}
+          onClick={onFavorite}
+          aria-label={p.favorite ? 'Togli dai preferiti' : 'Aggiungi ai preferiti'}
+          aria-pressed={p.favorite}
+        >
+          {p.favorite ? '★' : '☆'}
+        </button>
+      </div>
+      <h3 className="card-title">{p.title}</h3>
+      {p.description && <p className="card-desc">{p.description}</p>}
+      <pre className="card-body">{p.body}</pre>
+      {p.tags.length > 0 && (
+        <div className="tags">
+          {p.tags.map((t) => (
+            <button key={t} className="tag" onClick={() => onTag(t)}>#{t}</button>
+          ))}
+        </div>
+      )}
+      <footer className="card-foot">
+        <span className={`status status-${p.status}`}>{p.status === 'validato' ? 'Validato' : 'Bozza'}</span>
+        <span className="meta">v{p.version}</span>
+        <span className="meta">{p.usageCount} {p.usageCount === 1 ? 'utilizzo' : 'utilizzi'}</span>
+        {p.variables.length > 0 && <span className="meta">{p.variables.length} variabili</span>}
+        <span className="spacer" />
+        <button className="btn btn-ghost" onClick={onEdit}>Modifica</button>
+        <button className="btn btn-ghost" onClick={onCopy}>Copia</button>
+        <button className="btn btn-primary" onClick={onUse}>Usa</button>
+      </footer>
+    </article>
+  );
+}

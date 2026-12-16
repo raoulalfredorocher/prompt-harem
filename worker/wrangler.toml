@@ -1,0 +1,14 @@
+name = "prompt-harem"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+
+[vars]
+# Impostati dal workflow GitHub (variabili del repository); valori di sviluppo qui sotto.
+FIREBASE_PROJECT_ID = ""
+ALLOWED_ORIGINS = "http://localhost:5173"
+
+# Segreti (wrangler secret put …, oppure il workflow GitHub):
+# API_KEY              chiave per REST e MCP
+# OWNER_EMAIL          email Google del proprietario del catalogo
+# GEMINI_API_KEY       chiave Google AI Studio
+# GCP_SERVICE_ACCOUNT  JSON del service account con ruolo "Cloud Datastore User"

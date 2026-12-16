@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.env
+.env.local
+.dev.vars
+.wrangler/
+.firebaserc
+*.log
+service-account*.json
+*.tsbuildinfo

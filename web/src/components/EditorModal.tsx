@@ -1,0 +1,187 @@
+import { useState } from 'react';
+import {
+  FRAMEWORKS, TYPES, syncVariables, slugify,
+  type PromptTemplate, type PromptVariable
+} from '../../../shared/core';
+import { Modal } from './Modal';
+
+interface Props {
+  initial: PromptTemplate;
+  isNew: boolean;
+  categories: string[];
+  allTags: string[];
+  onSave: (p: PromptTemplate) => Promise<void>;
+  onDelete?: () => Promise<void>;
+  onClose: () => void;
+}
+
+export function EditorModal({ initial, isNew, categories, allTags, onSave, onDelete, onClose }: Props) {
+  const [p, setP] = useState<PromptTemplate>(initial);
+  const [tagInput, setTagInput] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  const set = <K extends keyof PromptTemplate>(k: K, v: PromptTemplate[K]) => setP((cur) => ({ ...cur, [k]: v }));
+
+  const setBody = (body: string) => setP((cur) => ({ ...cur, body, variables: syncVariables(body, cur.variables) }));
+
+  const setVar = (i: number, patch: Partial<PromptVariable>) =>
+    setP((cur) => ({ ...cur, variables: cur.variables.map((v, j) => (j === i ? { ...v, ...patch } : v)) }));
+
+  const addTag = (raw: string) => {
+    const t = raw.trim().replace(/^#/, '').toLowerCase();
+    if (t && !p.tags.includes(t)) set('tags', [...p.tags, t]);
+    setTagInput('');
+  };
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!p.title.trim() || !p.body.trim()) {
+      setError('Titolo e testo del prompt sono obbligatori.');
+      return;
+    }
+    setSaving(true);
+    setError('');
+    try {
+      await onSave({ ...p, title: p.title.trim(), slug: slugify(p.title), category: p.category.trim() });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal title={isNew ? 'Nuovo template' : 'Modifica template'} onClose={onClose} wide>
+      <form className="editor" onSubmit={submit}>
+        <section className="form-section">
+          <label className="field">
+            <span className="field-label">Titolo</span>
+            <input value={p.title} onChange={(e) => set('title', e.target.value)} placeholder="Es. Verbale di riunione in azioni" autoFocus />
+          </label>
+          <label className="field">
+            <span className="field-label">Descrizione</span>
+            <span className="field-hint">A cosa serve e quando usarlo: è il testo su cui lavora di più la ricerca.</span>
+            <textarea rows={2} value={p.description} onChange={(e) => set('description', e.target.value)} />
+          </label>
+          <label className="field">
+            <span className="field-label">Testo del prompt</span>
+            <span className="field-hint">Scrivi le parti variabili come {'{{nome_variabile}}'}: vengono rilevate in automatico.</span>
+            <textarea className="mono" rows={10} value={p.body} onChange={(e) => setBody(e.target.value)} />
+          </label>
+        </section>
+
+        {p.variables.length > 0 && (
+          <section className="form-section">
+            <h3 className="form-title">Variabili</h3>
+            {p.variables.map((v, i) => (
+              <div key={v.name} className="var-row">
+                <code className="var-name">{`{{${v.name}}}`}</code>
+                <input placeholder="Descrizione" value={v.description ?? ''} onChange={(e) => setVar(i, { description: e.target.value })} />
+                <input placeholder="Valore predefinito" value={v.default ?? ''} onChange={(e) => setVar(i, { default: e.target.value })} />
+              </div>
+            ))}
+          </section>
+        )}
+
+        <section className="form-section grid-3">
+          <label className="field">
+            <span className="field-label">Tipo</span>
+            <select value={p.type} onChange={(e) => set('type', e.target.value as PromptTemplate['type'])}>
+              {TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
+            </select>
+          </label>
+          <label className="field">
+            <span className="field-label">Framework</span>
+            <select value={p.framework} onChange={(e) => set('framework', e.target.value)}>
+              {FRAMEWORKS.map((f) => <option key={f}>{f}</option>)}
+            </select>
+          </label>
+          <label className="field">
+            <span className="field-label">Categoria</span>
+            <input list="categories" value={p.category} onChange={(e) => set('category', e.target.value)} placeholder="Es. Scrittura" />
+            <datalist id="categories">{categories.map((c) => <option key={c} value={c} />)}</datalist>
+          </label>
+          <label className="field">
+            <span className="field-label">Modello target</span>
+            <input value={p.targetModel} onChange={(e) => set('targetModel', e.target.value)} placeholder="Es. Claude, Gemini, qualsiasi" />
+          </label>
+          <label className="field">
+            <span className="field-label">Lingua</span>
+            <select value={p.language} onChange={(e) => set('language', e.target.value)}>
+              <option value="it">Italiano</option>
+              <option value="en">Inglese</option>
+              <option value="ja">Giapponese</option>
+              <option value="multi">Più lingue</option>
+            </select>
+          </label>
+          <label className="field">
+            <span className="field-label">Versione</span>
+            <input value={p.version} onChange={(e) => set('version', e.target.value)} />
+          </label>
+        </section>
+
+        <section className="form-section">
+          <div className="field">
+            <span className="field-label">Tag</span>
+            <div className="tag-editor">
+              {p.tags.map((t) => (
+                <button type="button" key={t} className="tag tag-removable" onClick={() => set('tags', p.tags.filter((x) => x !== t))} aria-label={`Rimuovi tag ${t}`}>
+                  #{t} ✕
+                </button>
+              ))}
+              <input
+                list="all-tags"
+                value={tagInput}
+                placeholder="Aggiungi un tag e premi Invio"
+                onChange={(e) => setTagInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ',') {
+                    e.preventDefault();
+                    addTag(tagInput);
+                  }
+                }}
+                onBlur={() => tagInput && addTag(tagInput)}
+              />
+              <datalist id="all-tags">{allTags.map((t) => <option key={t} value={t} />)}</datalist>
+            </div>
+          </div>
+          <div className="grid-2">
+            <label className="field">
+              <span className="field-label">Esempio di input</span>
+              <textarea rows={3} value={p.exampleInput} onChange={(e) => set('exampleInput', e.target.value)} />
+            </label>
+            <label className="field">
+              <span className="field-label">Esempio di output</span>
+              <textarea rows={3} value={p.exampleOutput} onChange={(e) => set('exampleOutput', e.target.value)} />
+            </label>
+          </div>
+          <div className="toggles">
+            <label className="check">
+              <input type="checkbox" checked={p.status === 'validato'} onChange={(e) => set('status', e.target.checked ? 'validato' : 'bozza')} />
+              Validato (testato e pronto all'uso)
+            </label>
+            <label className="check">
+              <input type="checkbox" checked={p.favorite} onChange={(e) => set('favorite', e.target.checked)} />
+              Preferito
+            </label>
+          </div>
+        </section>
+
+        {error && <p className="error">{error}</p>}
+
+        <div className="modal-actions">
+          {onDelete && !confirmDelete && (
+            <button type="button" className="btn btn-danger-ghost" onClick={() => setConfirmDelete(true)}>Elimina</button>
+          )}
+          {onDelete && confirmDelete && (
+            <button type="button" className="btn btn-danger" onClick={onDelete}>Conferma eliminazione</button>
+          )}
+          <span className="spacer" />
+          <button type="button" className="btn btn-ghost" onClick={onClose}>Annulla</button>
+          <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Salvataggio…' : 'Salva template'}</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}

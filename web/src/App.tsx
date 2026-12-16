@@ -1,0 +1,385 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import { auth, googleProvider, isConfigured } from './firebase';
+import { subscribePrompts, savePrompt, deletePrompt, toggleFavorite, bumpUsage, importPrompts, newId } from './store';
+import { embedDocument, embedQuery, semanticEnabled } from './api';
+import {
+  FRAMEWORKS, TYPES, applyFilters, rankByQuery, sortItems, decodeEmbedding, embeddingText, normalizeTemplate,
+  EMBEDDING_MODEL, type Filters, type PromptTemplate, type SortKey
+} from '../../shared/core';
+import { Logo } from './components/Logo';
+import { PromptCard } from './components/PromptCard';
+import { EditorModal } from './components/EditorModal';
+import { UseModal } from './components/UseModal';
+
+function blankTemplate(): PromptTemplate {
+  const now = Date.now();
+  return {
+    id: newId(), slug: '', title: '', description: '', body: '', type: 'prompt', framework: 'RTF', category: '',
+    tags: [], variables: [], targetModel: '', language: 'it', exampleInput: '', exampleOutput: '', version: '1.0',
+    status: 'bozza', favorite: false, usageCount: 0, createdAt: now, updatedAt: now
+  };
+}
+
+function useDebounced<T>(value: T, ms: number): T {
+  const [v, setV] = useState(value);
+  useEffect(() => {
+    const t = setTimeout(() => setV(value), ms);
+    return () => clearTimeout(t);
+  }, [value, ms]);
+  return v;
+}
+
+export default function App() {
+  const [user, setUser] = useState<User | null | undefined>(undefined);
+  const [items, setItems] = useState<PromptTemplate[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const [denied, setDenied] = useState(false);
+
+  const [query, setQuery] = useState('');
+  const [filters, setFilters] = useState<Filters>({});
+  const [sort, setSort] = useState<SortKey>('recent');
+  const [queryVec, setQueryVec] = useState<Float32Array | undefined>();
+  const [searching, setSearching] = useState(false);
+
+  const [editing, setEditing] = useState<{ p: PromptTemplate; isNew: boolean } | null>(null);
+  const [using, setUsing] = useState<PromptTemplate | null>(null);
+  const [toast, setToast] = useState('');
+  const [menuOpen, setMenuOpen] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const notify = useCallback((msg: string) => {
+    setToast(msg);
+    window.setTimeout(() => setToast(''), 2600);
+  }, []);
+
+  const demo = import.meta.env.DEV && location.search.includes('demo');
+
+  useEffect(() => {
+    if (demo) {
+      // Solo in sviluppo: dati di esempio senza Firebase, per lavorare sulla grafica.
+      setUser({ email: 'demo@example.com', displayName: 'Demo', photoURL: null } as User);
+      import('../../seed/esempi.json').then((m) => {
+        setItems((m.default as Record<string, unknown>[]).map((r, i) => normalizeTemplate(`demo-${i}`, { ...r, updatedAt: Date.now() - i * 86400000 })));
+        setLoaded(true);
+      });
+      return;
+    }
+    return onAuthStateChanged(auth, setUser);
+  }, [demo]);
+
+  useEffect(() => {
+    if (!user || demo) return;
+    setDenied(false);
+    return subscribePrompts(
+      (data) => {
+        setItems(data);
+        setLoaded(true);
+      },
+      (e) => {
+        if (e.code === 'permission-denied') setDenied(true);
+        else notify(`Errore di caricamento: ${e.message}`);
+        setLoaded(true);
+      }
+    );
+  }, [user, notify, demo]);
+
+  // Embedding decodificati una volta sola per documento.
+  const decoded = useMemo(() => {
+    const m = new Map<string, Float32Array>();
+    for (const p of items) if (p.embedding) m.set(p.id, decodeEmbedding(p.embedding));
+    return m;
+  }, [items]);
+
+  const debouncedQuery = useDebounced(query, 450);
+  useEffect(() => {
+    const q = debouncedQuery.trim();
+    if (!q || !semanticEnabled || q.length < 3) {
+      setQueryVec(undefined);
+      return;
+    }
+    let cancelled = false;
+    setSearching(true);
+    embedQuery(q)
+      .then((v) => !cancelled && setQueryVec(v))
+      .catch(() => !cancelled && setQueryVec(undefined))
+      .finally(() => !cancelled && setSearching(false));
+    return () => {
+      cancelled = true;
+    };
+  }, [debouncedQuery]);
+
+  useEffect(() => {
+    if (query.trim() && sort === 'recent') setSort('relevance');
+    if (!query.trim() && sort === 'relevance') setSort('recent');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [query]);
+
+  const categories = useMemo(() => [...new Set(items.map((p) => p.category).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'it')), [items]);
+  const allTags = useMemo(() => {
+    const count = new Map<string, number>();
+    for (const p of items) for (const t of p.tags) count.set(t, (count.get(t) ?? 0) + 1);
+    return [...count.entries()].sort((a, b) => b[1] - a[1]).map(([t]) => t);
+  }, [items]);
+
+  const visible = useMemo(() => {
+    const filtered = applyFilters(items, filters);
+    if (query.trim()) {
+      const ranked = rankByQuery(filtered, query, queryVec, decoded).map((r) => r.item);
+      return sort === 'relevance' ? ranked : sortItems(ranked, sort);
+    }
+    return sortItems(filtered, sort === 'relevance' ? 'recent' : sort);
+  }, [items, filters, query, queryVec, decoded, sort]);
+
+  const missingEmbeddings = items.filter((p) => !p.embedding || p.embeddingModel !== EMBEDDING_MODEL).length;
+  const activeFilterCount = [filters.category, filters.framework, filters.status, filters.favoritesOnly].filter(Boolean).length + (filters.tags?.length ?? 0);
+
+  const copy = async (text: string, p?: PromptTemplate) => {
+    await navigator.clipboard.writeText(text);
+    if (p) bumpUsage(p.id).catch(() => undefined);
+    notify('Prompt copiato negli appunti');
+  };
+
+  const handleSave = async (p: PromptTemplate) => {
+    const next: PromptTemplate = { ...p, updatedAt: Date.now() };
+    if (semanticEnabled) {
+      try {
+        next.embedding = await embedDocument(embeddingText(next));
+        next.embeddingModel = EMBEDDING_MODEL;
+      } catch {
+        notify('Salvato senza indice semantico: riprova dal menu più tardi');
+      }
+    }
+    await savePrompt(next);
+    setEditing(null);
+    notify(editing?.isNew ? 'Template creato' : 'Template aggiornato');
+  };
+
+  const reindex = async () => {
+    setMenuOpen(false);
+    const todo = items.filter((p) => !p.embedding || p.embeddingModel !== EMBEDDING_MODEL);
+    let done = 0;
+    for (const p of todo) {
+      try {
+        const embedding = await embedDocument(embeddingText(p));
+        await savePrompt({ ...p, embedding, embeddingModel: EMBEDDING_MODEL });
+        done++;
+      } catch {
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 700)); // rispetta i limiti al minuto del piano gratuito Gemini
+    }
+    notify(`Indicizzati ${done} di ${todo.length} template`);
+  };
+
+  const exportJson = () => {
+    setMenuOpen(false);
+    const data = items.map(({ embedding: _e, embeddingModel: _m, ...rest }) => rest);
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `prompt-harem-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
+
+  const importJson = async (file: File) => {
+    try {
+      const raw = JSON.parse(await file.text()) as Record<string, unknown>[];
+      if (!Array.isArray(raw)) throw new Error('Il file deve contenere un elenco di template');
+      const list = raw.map((r) => normalizeTemplate(typeof r.id === 'string' && r.id ? r.id : newId(), r));
+      await importPrompts(list);
+      notify(`Importati ${list.length} template`);
+    } catch (e) {
+      notify(`Importazione non riuscita: ${e instanceof Error ? e.message : e}`);
+    }
+  };
+
+  const toggleTag = (t: string) => {
+    const tags = filters.tags ?? [];
+    setFilters({ ...filters, tags: tags.includes(t) ? tags.filter((x) => x !== t) : [...tags, t] });
+  };
+
+  if (!isConfigured && !demo) {
+    return (
+      <div className="center-screen">
+        <Logo size={56} />
+        <p className="lead">Configura le variabili VITE_FIREBASE_* nel file .env per avviare l'app.</p>
+      </div>
+    );
+  }
+
+  if (user === undefined) return <div className="center-screen"><Logo size={56} /></div>;
+
+  if (!user) {
+    return (
+      <div className="center-screen login">
+        <Logo size={64} />
+        <p className="lead">Il tuo catalogo di prompt, skill e capability, pronti da riusare.</p>
+        <button className="btn btn-primary btn-lg" onClick={() => signInWithPopup(auth, googleProvider).catch((e) => notify(e.message))}>
+          Accedi con Google
+        </button>
+        {toast && <div className="toast">{toast}</div>}
+      </div>
+    );
+  }
+
+  if (denied) {
+    return (
+      <div className="center-screen">
+        <Logo size={56} />
+        <p className="lead">L'account {user.email} non ha accesso a questo catalogo.</p>
+        <button className="btn btn-ghost" onClick={() => signOut(auth)}>Esci e cambia account</button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="app">
+      <header className="topbar">
+        <Logo />
+        <div className="topbar-actions">
+          <button className="btn btn-primary" onClick={() => setEditing({ p: blankTemplate(), isNew: true })}>
+            <span aria-hidden>＋</span> Nuovo template
+          </button>
+          <div className="menu-wrap">
+            <button className="avatar" onClick={() => setMenuOpen(!menuOpen)} aria-label="Menu account" aria-expanded={menuOpen}>
+              {user.photoURL ? <img src={user.photoURL} alt="" referrerPolicy="no-referrer" /> : (user.displayName ?? '?')[0]}
+            </button>
+            {menuOpen && (
+              <div className="menu" role="menu">
+                <span className="menu-user">{user.email}</span>
+                {semanticEnabled && missingEmbeddings > 0 && (
+                  <button role="menuitem" onClick={reindex}>Indicizza {missingEmbeddings} template per la ricerca</button>
+                )}
+                <button role="menuitem" onClick={exportJson}>Esporta backup JSON</button>
+                <button role="menuitem" onClick={() => { setMenuOpen(false); fileRef.current?.click(); }}>Importa da JSON</button>
+                <button role="menuitem" onClick={() => signOut(auth)}>Esci</button>
+              </div>
+            )}
+            <input ref={fileRef} type="file" accept="application/json" hidden onChange={(e) => e.target.files?.[0] && importJson(e.target.files[0])} />
+          </div>
+        </div>
+      </header>
+
+      <section className="search-hero">
+        <h1>Cosa devi fare?</h1>
+        <div className="search-box">
+          <svg className="search-icon" viewBox="0 0 24 24" aria-hidden><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Descrivi il compito, es. trasformare un verbale in una lista di azioni"
+            aria-label="Cerca per compito"
+          />
+          {searching && <span className="search-state">Cerco…</span>}
+        </div>
+        <div className="type-tabs" role="tablist" aria-label="Tipo">
+          {[{ value: '', label: 'Tutti' }, ...TYPES].map((t) => (
+            <button
+              key={t.value}
+              role="tab"
+              aria-selected={(filters.type ?? '') === t.value}
+              className={`type-tab ${t.value ? `type-${t.value}` : ''}`}
+              onClick={() => setFilters({ ...filters, type: t.value || undefined })}
+            >
+              {t.label}
+              <span className="count">{t.value ? items.filter((p) => p.type === t.value).length : items.length}</span>
+            </button>
+          ))}
+        </div>
+        <div className="filters">
+          <select value={filters.category ?? ''} onChange={(e) => setFilters({ ...filters, category: e.target.value || undefined })} aria-label="Categoria">
+            <option value="">Tutte le categorie</option>
+            {categories.map((c) => <option key={c}>{c}</option>)}
+          </select>
+          <select value={filters.framework ?? ''} onChange={(e) => setFilters({ ...filters, framework: e.target.value || undefined })} aria-label="Framework">
+            <option value="">Tutti i framework</option>
+            {FRAMEWORKS.map((f) => <option key={f}>{f}</option>)}
+          </select>
+          <select value={filters.status ?? ''} onChange={(e) => setFilters({ ...filters, status: e.target.value || undefined })} aria-label="Stato">
+            <option value="">Qualsiasi stato</option>
+            <option value="validato">Validati</option>
+            <option value="bozza">Bozze</option>
+          </select>
+          <label className="check chip-check">
+            <input type="checkbox" checked={!!filters.favoritesOnly} onChange={(e) => setFilters({ ...filters, favoritesOnly: e.target.checked || undefined })} />
+            Solo preferiti
+          </label>
+          <span className="spacer" />
+          <label className="sort">
+            Ordina per
+            <select value={sort} onChange={(e) => setSort(e.target.value as SortKey)}>
+              {query.trim() && <option value="relevance">Pertinenza</option>}
+              <option value="recent">Più recenti</option>
+              <option value="usage">Più usati</option>
+              <option value="title">Titolo (A-Z)</option>
+              <option value="favorites">Preferiti in cima</option>
+            </select>
+          </label>
+        </div>
+        {allTags.length > 0 && (
+          <div className="tag-filter">
+            {allTags.slice(0, 24).map((t) => (
+              <button key={t} className={`tag ${filters.tags?.includes(t) ? 'tag-on' : ''}`} onClick={() => toggleTag(t)} aria-pressed={filters.tags?.includes(t)}>
+                #{t}
+              </button>
+            ))}
+            {activeFilterCount > 0 && (
+              <button className="link-btn" onClick={() => setFilters({ type: filters.type })}>Azzera filtri</button>
+            )}
+          </div>
+        )}
+      </section>
+
+      <main className="grid-wrap">
+        {!loaded ? (
+          <p className="empty">Caricamento del catalogo…</p>
+        ) : items.length === 0 ? (
+          <div className="empty">
+            <h2>Il catalogo è vuoto</h2>
+            <p>Salva il primo prompt che usi spesso: da qui in poi lo ritrovi descrivendo il compito.</p>
+            <button className="btn btn-primary" onClick={() => setEditing({ p: blankTemplate(), isNew: true })}>Crea il primo template</button>
+          </div>
+        ) : visible.length === 0 ? (
+          <div className="empty">
+            <h2>Nessun template corrisponde</h2>
+            <p>Prova a descrivere il compito con altre parole o azzera i filtri.</p>
+          </div>
+        ) : (
+          <>
+            <p className="result-count">{visible.length} {visible.length === 1 ? 'template' : 'template'}{query.trim() && queryVec ? ', ordinati per significato' : ''}</p>
+            <div className="grid">
+              {visible.map((p) => (
+                <PromptCard
+                  key={p.id}
+                  p={p}
+                  onUse={() => setUsing(p)}
+                  onEdit={() => setEditing({ p, isNew: false })}
+                  onCopy={() => copy(p.body, p)}
+                  onFavorite={() => toggleFavorite(p)}
+                  onTag={toggleTag}
+                />
+              ))}
+            </div>
+          </>
+        )}
+      </main>
+
+      {editing && (
+        <EditorModal
+          initial={editing.p}
+          isNew={editing.isNew}
+          categories={categories}
+          allTags={allTags}
+          onSave={handleSave}
+          onDelete={editing.isNew ? undefined : async () => { await deletePrompt(editing.p.id); setEditing(null); notify('Template eliminato'); }}
+          onClose={() => setEditing(null)}
+        />
+      )}
+      {using && <UseModal p={using} onClose={() => setUsing(null)} onCopied={(text) => { copy(text, using); setUsing(null); }} />}
+      {toast && <div className="toast" role="status">{toast}</div>}
+    </div>
+  );
+}

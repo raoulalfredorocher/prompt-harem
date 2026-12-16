@@ -319,7 +319,7 @@ export default function App() {
         </div>
       </header>
 
-      {view === 'guide' ? <Guide /> : <>
+      {view === 'guide' ? <Guide items={items} onOpen={setUsing} /> : <>
       <section className="search-hero">
         <div className="search-box">
           <svg className="search-icon" viewBox="0 0 24 24" aria-hidden><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>

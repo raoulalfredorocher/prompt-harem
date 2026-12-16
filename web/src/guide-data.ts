@@ -6,6 +6,10 @@ export interface Framework {
   when: string;
   parts: { key: string; label: string; hint: string }[];
   example: string;
+  how?: string;
+  pro?: string;
+  con?: string;
+  scenario?: string;
 }
 
 export const RULES: { title: string; text: string }[] = [

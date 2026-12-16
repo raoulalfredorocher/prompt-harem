@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { FRAMEWORKS_GUIDE, RULES, type Framework } from '../guide-data';
+import { RICH } from '../guide-examples';
+import type { PromptTemplate } from '../../../shared/core';
 
 const TINTS = ['#ece9f8', '#dff0e7', '#fce8da', '#e3eefa', '#f6e3ec', '#f2f0d9'];
 const INKS = ['#5a4fa0', '#2e6a52', '#985230', '#3a5f8a', '#8a3d62', '#6b6330'];
@@ -29,9 +31,11 @@ function Diagram({ f }: { f: Framework }) {
   );
 }
 
-export function Guide() {
+export function Guide({ items, onOpen }: { items: PromptTemplate[]; onOpen: (p: PromptTemplate) => void }) {
   const [active, setActive] = useState(FRAMEWORKS_GUIDE[0].id);
   const f = FRAMEWORKS_GUIDE.find((x) => x.id === active)!;
+  const r = RICH[f.id];
+  const related = items.filter((p) => p.framework === f.id);
   return (
     <div className="guide">
       <section className="guide-block">
@@ -66,14 +70,74 @@ export function Guide() {
               <div key={p.label}><dt>{p.label}</dt><dd>{p.hint}</dd></div>
             ))}
           </dl>
-          <p className="fw-when"><strong>Quando usarlo:</strong> {f.when}</p>
+          {r && <p>{r.how}</p>}
+          <div className="fw-procon">
+            <p><strong>Quando usarlo:</strong> {f.when}</p>
+            {r && <p><strong>Punto di forza:</strong> {r.pro}</p>}
+            {r && <p><strong>Limite:</strong> {r.con}</p>}
+          </div>
           <div className="fw-example">
-            <span className="field-label">Esempio</span>
-            <pre className="preview">{f.example}</pre>
+            <span className="field-label">Esempio reale</span>
+            {r && <p className="field-hint">{r.scenario}</p>}
+            <pre className="preview">{r ? r.example : f.example}</pre>
+          </div>
+          <div className="fw-related">
+            <span className="field-label">I tuoi template {f.name}</span>
+            {related.length ? (
+              <div className="fw-related-list">
+                {related.map((p) => (
+                  <button key={p.id} className="fw-related-item" onClick={() => onOpen(p)}>
+                    <strong>{p.title}</strong>
+                    {p.description && <span>{p.description}</span>}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <p className="field-hint">Nessun template del catalogo usa ancora {f.name}.</p>
+            )}
           </div>
         </article>
-        <p className="field-hint">Qual è il migliore? Nessuno in assoluto. Per testi a un pubblico usa CO-STAR, per procedure RISEN, per richieste rapide RTF o TAG, per agenti ReAct. Con i modelli recenti contano più chiarezza ed esempi che l'acronimo scelto.</p>
+
+      </section>
+
+      <section className="guide-block">
+        <h2 className="guide-sub">Quale framework scegliere</h2>
+        <p className="lead">Nessun framework è migliore in assoluto: conta il tipo di compito. Con i modelli recenti chiarezza ed esempi pesano più dell'acronimo, quindi usa la tabella come punto di partenza.</p>
+        <div className="choose-table-wrap">
+          <table className="choose-table">
+            <thead>
+              <tr><th>Se devi…</th><th>Usa</th><th>Perché</th><th>Esempio tipico</th></tr>
+            </thead>
+            <tbody>
+              {CHOICES.map((c) => (
+                <tr key={c.need}>
+                  <td>{c.need}</td>
+                  <td><button className="tag tag-on" onClick={() => { setActive(c.fw); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>{c.fw}</button></td>
+                  <td>{c.why}</td>
+                  <td className="muted">{c.ex}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <div className="combo">
+          <strong>Si possono combinare.</strong> Un prompt reale spesso unisce più tecniche: struttura RISEN, qualche esempio Few-shot e una richiesta di ragionamento CoT per i passaggi difficili.
+        </div>
       </section>
     </div>
   );
 }
+
+const CHOICES = [
+  { need: 'Fare una richiesta veloce e ripetitiva', fw: 'RTF', why: 'Tre elementi, si scrive in un minuto', ex: 'Riassumi questo report in 5 punti per il management' },
+  { need: 'Eseguire una procedura con più fasi', fw: 'RISEN', why: 'Passi ordinati e vincoli espliciti rendono il risultato verificabile', ex: 'Valutare un\'offerta rispetto al capitolato' },
+  { need: 'Scrivere per un pubblico preciso', fw: 'CO-STAR', why: 'Separa stile, tono e pubblico', ex: 'Email ai dipendenti, post LinkedIn, comunicato' },
+  { need: 'Esplorare più idee e scegliere', fw: 'CRISPE', why: 'Chiede varianti diverse tra loro', ex: 'Titoli, slogan, nomi di progetto' },
+  { need: 'Produrre un testo giudicato con un criterio', fw: 'RACE', why: "L'aspettativa dichiarata guida la qualità", ex: 'Stato di avanzamento per lo sponsor' },
+  { need: 'Replicare un formato che hai già', fw: 'CARE', why: "L'esempio vale più della descrizione", ex: 'Schede impianto, descrizioni di prodotto' },
+  { need: 'Dare un comando in un\'automazione', fw: 'TAG', why: 'Compatto e leggibile', ex: 'Correggi e accorcia una bozza di email' },
+  { need: 'Fare un compito in cui conta il perché', fw: 'APE', why: 'Lo scopo risolve le ambiguità', ex: 'Analisi dei rischi per il comitato' },
+  { need: 'Costruire un agente con strumenti', fw: 'ReAct', why: 'Alterna ragionamento e azioni su dati reali', ex: 'Assistente che cerca nei manuali e apre ticket' },
+  { need: 'Risolvere calcoli o decisioni complesse', fw: 'CoT', why: 'I passaggi intermedi riducono gli errori', ex: 'Confronto tra offerte con scenari' },
+  { need: 'Classificare o estrarre dati in formato rigido', fw: 'Few-shot', why: 'Gli esempi fissano lo schema meglio delle regole', ex: 'Categoria e priorità delle richieste in JSON' }
+];

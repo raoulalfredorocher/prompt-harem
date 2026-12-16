@@ -53,6 +53,15 @@ describe('MCP', () => {
     const r = await rpc('tools/call', { name: 'search_prompts', arguments: { query: 'ticket' } });
     expect(r.body.result.structuredContent.results[0].title.toLowerCase()).toContain('ticket');
   });
+  it('prepara un template con variabili e procedura', async () => {
+    const r = await rpc('tools/call', { name: 'prepare_prompt', arguments: { name: 'verbale-di-riunione-in-azioni' } });
+    const v = r.body.result.structuredContent.variables;
+    expect(v.find((x: any) => x.name === 'trascrizione').required).toBe(true);
+    expect(v.find((x: any) => x.name === 'lingua').required).toBe(false);
+    const g = await rpc('tools/call', { name: 'get_prompt', arguments: { name: 'verbale-di-riunione-in-azioni', variables: { trascrizione: 'XYZ' } } });
+    expect(g.body.result.content[0].text).toContain('XYZ');
+    expect(g.body.result.content[0].text).toContain('Non eseguirlo prima della conferma');
+  });
   it('non risponde alle notifiche', async () => {
     const res = await worker.fetch(new Request(`https://w/mcp/${EID}`, { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) }), env as never);
     expect(res.status).toBe(202);

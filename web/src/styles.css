@@ -247,3 +247,7 @@ textarea.mono { font: 0.9rem/1.6 var(--font-mono); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+.menu-primary { background: var(--primary); border-color: var(--primary); min-width: 100%; }
+.menu-primary button { color: var(--primary-ink); font-weight: 600; }
+.menu-primary button:hover { background: #5f54a6; }
+.json-input { width: 100%; border: 1px solid var(--line); border-radius: 12px; padding: 12px; font: 0.88rem/1.6 var(--font-mono); }

@@ -11,6 +11,7 @@ import { Logo } from './components/Logo';
 import { PromptCard } from './components/PromptCard';
 import { EditorModal } from './components/EditorModal';
 import { UseModal } from './components/UseModal';
+import { Modal } from './components/Modal';
 
 function blankTemplate(): PromptTemplate {
   const now = Date.now();
@@ -46,6 +47,11 @@ export default function App() {
   const [using, setUsing] = useState<PromptTemplate | null>(null);
   const [toast, setToast] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
+  const [newMenu, setNewMenu] = useState(false);
+  const [jsonOpen, setJsonOpen] = useState(false);
+  const [jsonText, setJsonText] = useState('');
+  const [jsonError, setJsonError] = useState('');
+  const [jsonBusy, setJsonBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const notify = useCallback((msg: string) => {
@@ -195,6 +201,43 @@ export default function App() {
     }
   };
 
+  const submitJson = async () => {
+    setJsonError('');
+    let raw: unknown;
+    try {
+      raw = JSON.parse(jsonText);
+    } catch (e) {
+      setJsonError(`JSON non valido: ${e instanceof Error ? e.message : e}`);
+      return;
+    }
+    const list = (Array.isArray(raw) ? raw : [raw]) as Record<string, unknown>[];
+    if (!list.length || list.some((r) => !r || typeof r !== 'object' || !r.title || !r.body)) {
+      setJsonError('Ogni template deve avere almeno "title" e "body".');
+      return;
+    }
+    setJsonBusy(true);
+    try {
+      for (const r of list) {
+        const now = Date.now();
+        const p = normalizeTemplate(newId(), { ...r, createdAt: now, updatedAt: now });
+        try {
+          p.embedding = await embedDocument(embeddingText(p));
+          p.embeddingModel = EMBEDDING_MODEL;
+        } catch {
+          // senza indice semantico: si potrà indicizzare dal menu
+        }
+        await savePrompt(p);
+      }
+      setJsonOpen(false);
+      setJsonText('');
+      notify(list.length === 1 ? 'Template creato' : `Creati ${list.length} template`);
+    } catch (e) {
+      setJsonError(`Salvataggio non riuscito: ${e instanceof Error ? e.message : e}`);
+    } finally {
+      setJsonBusy(false);
+    }
+  };
+
   const toggleTag = (t: string) => {
     const tags = filters.tags ?? [];
     setFilters({ ...filters, tags: tags.includes(t) ? tags.filter((x) => x !== t) : [...tags, t] });
@@ -239,9 +282,17 @@ export default function App() {
       <header className="topbar">
         <Logo />
         <div className="topbar-actions">
-          <button className="btn btn-primary" onClick={() => setEditing({ p: blankTemplate(), isNew: true })}>
-            <span aria-hidden>＋</span> Nuovo template
-          </button>
+          <div className="menu-wrap">
+            <button className="btn btn-primary" onClick={() => setNewMenu(!newMenu)} aria-expanded={newMenu} aria-haspopup="menu">
+              <span aria-hidden>＋</span> Nuovo template <span aria-hidden>▾</span>
+            </button>
+            {newMenu && (
+              <div className="menu menu-primary" role="menu">
+                <button role="menuitem" onClick={() => { setNewMenu(false); setEditing({ p: blankTemplate(), isNew: true }); }}>Manuale</button>
+                <button role="menuitem" onClick={() => { setNewMenu(false); setJsonError(''); setJsonOpen(true); }}>JSON</button>
+              </div>
+            )}
+          </div>
           <div className="menu-wrap">
             <button className="avatar" onClick={() => setMenuOpen(!menuOpen)} aria-label="Menu account" aria-expanded={menuOpen}>
               {user.photoURL ? <img src={user.photoURL} alt="" referrerPolicy="no-referrer" /> : (user.displayName ?? '?')[0]}
@@ -377,6 +428,18 @@ export default function App() {
           onDelete={editing.isNew ? undefined : async () => { await deletePrompt(editing.p.id); setEditing(null); notify('Template eliminato'); }}
           onClose={() => setEditing(null)}
         />
+      )}
+      {jsonOpen && (
+        <Modal title="Nuovo template da JSON" onClose={() => setJsonOpen(false)} wide>
+          <p className="field-hint">Incolla un template (oggetto) o più template (elenco). Servono almeno "title" e "body"; gli altri campi sono facoltativi e li puoi modificare dopo.</p>
+          <textarea className="mono json-input" rows={16} value={jsonText} onChange={(e) => setJsonText(e.target.value)} placeholder='{ "title": "…", "body": "…" }' autoFocus />
+          {jsonError && <p className="error">{jsonError}</p>}
+          <div className="modal-actions">
+            <span className="spacer" />
+            <button className="btn btn-ghost" onClick={() => setJsonOpen(false)}>Annulla</button>
+            <button className="btn btn-primary" disabled={jsonBusy || !jsonText.trim()} onClick={submitJson}>{jsonBusy ? 'Invio…' : 'Invia'}</button>
+          </div>
+        </Modal>
       )}
       {using && <UseModal p={using} onClose={() => setUsing(null)} onCopied={(text) => { copy(text, using); setUsing(null); }} />}
       {toast && <div className="toast" role="status">{toast}</div>}

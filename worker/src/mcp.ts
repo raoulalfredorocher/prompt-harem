@@ -1,6 +1,6 @@
 // Server MCP remoto (trasporto Streamable HTTP, risposte JSON, senza sessione).
 import { listPrompts } from './firestore';
-import { facets, findPrompt, mcpNames, render, search, summary } from './catalog';
+import { facets, findPrompt, fuzzyFind, mcpNames, render, search, summary } from './catalog';
 import type { Source } from './env';
 
 const SUPPORTED = ['2026-07-28', '2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
@@ -12,7 +12,7 @@ interface RpcRequest {
   params?: Record<string, unknown>;
 }
 
-const PROCEDURE = `Catalogo personale di prompt (Prompt Harem). Quando l'utente chiede di usare un template ("Prompt Harem: …", "usa il template …"), segui SEMPRE questa procedura, senza saltare passi:
+const PROCEDURE = `Catalogo personale di prompt (Prompt Harem). Quando l'utente chiede di usare un elemento del catalogo (prompt template, prompt di sistema, skill, capability o agente), segui SEMPRE questa procedura, senza saltare passi. Riconosci come richiesta di template anche queste forme, con o senza maiuscole e spazi: "/prompt-harem: <nome>", "/prompt-harem <nome>", "/ph <nome>", "@prompt-harem <nome>", "Prompt Harem: <nome>", "usa il template <nome>". Il <nome> può essere parziale o un sinonimo (es. "pii", "powerpoint", "verbale"): passalo così com'è a prepare_prompt.
 1. Chiama prepare_prompt con quanto indicato dall'utente. Se ci sono più candidati, elencali e fai scegliere.
 2. Mostra le variabili in un elenco (nome, a cosa serve, valore di default). Chiedi in un unico messaggio SOLO i valori obbligatori mancanti; per le altre indica che verrà usato il default salvo diversa indicazione. Usa i valori già presenti nel messaggio dell'utente o nei file allegati.
 3. Chiama get_prompt con i valori raccolti e mostra il prompt compilato PER INTERO in un unico blocco di codice. Chiedi: "Vuoi modificarlo o lo eseguo?".
@@ -44,7 +44,7 @@ const TOOLS = [
     name: 'prepare_prompt',
     title: 'Prepara un template da compilare',
     description:
-      "PRIMO passo quando l'utente vuole usare un template del catalogo (es. 'Prompt Harem: verbale riunione'). Trova il template per id, nome o descrizione e restituisce le variabili (descrizione, default, obbligatorietà) e la procedura da seguire. Non esegue nulla.",
+      "PRIMO passo quando l'utente vuole usare un elemento del catalogo (es. '/prompt-harem: pii', 'Prompt Harem: verbale riunione'). Accetta nome parziale o sinonimo; se ci sono più corrispondenze restituisce i candidati da far scegliere. Trova il template per id, nome o descrizione e restituisce le variabili (descrizione, default, obbligatorietà) e la procedura da seguire. Non esegue nulla.",
     inputSchema: {
       type: 'object',
       properties: { name: { type: 'string', description: "Id, nome o descrizione del template richiesto dall'utente" } },
@@ -138,10 +138,10 @@ async function handle(env: Source, req: RpcRequest): Promise<unknown> {
           const ref = String(args.name ?? '');
           let tpl = await findPrompt(env, ref);
           if (!tpl) {
-            const r = await search(env, { query: ref, limit: 5 });
-            if (r.results.length === 1) tpl = await findPrompt(env, String(r.results[0].id));
-            else if (r.results.length > 1) {
-              const out = { candidates: r.results.map((x) => ({ id: x.id, name: x.name, title: x.title, description: x.description })), next: "Elenca i candidati e fai scegliere all'utente, poi richiama prepare_prompt con l'id scelto." };
+            const found = await fuzzyFind(env, ref);
+            if (found.length === 1) tpl = found[0];
+            else if (found.length > 1) {
+              const out = { candidates: found.map((x) => ({ id: x.id, title: x.title, type: x.type, description: x.description })), next: "Elenca i candidati numerati e fai scegliere all'utente, poi richiama prepare_prompt con l'id scelto." };
               return ok(req.id, { ...text(JSON.stringify(out, null, 2)), structuredContent: out });
             }
           }

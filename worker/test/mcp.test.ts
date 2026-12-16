@@ -62,6 +62,11 @@ describe('MCP', () => {
     expect(g.body.result.content[0].text).toContain('XYZ');
     expect(g.body.result.content[0].text).toContain('Non eseguirlo prima della conferma');
   });
+  it('trova un template con nome parziale', async () => {
+    const r = await rpc('tools/call', { name: 'prepare_prompt', arguments: { name: '/prompt-harem: verbale' } });
+    const sc = r.body.result.structuredContent;
+    expect(sc.title ?? sc.candidates[0].title).toMatch(/verbale/i);
+  });
   it('non risponde alle notifiche', async () => {
     const res = await worker.fetch(new Request(`https://w/mcp/${EID}`, { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) }), env as never);
     expect(res.status).toBe(202);

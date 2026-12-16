@@ -60,3 +60,43 @@ export async function facets(src: Source) {
     tags: uniq(all.flatMap((p) => p.tags))
   };
 }
+
+// Ricerca tollerante per "/prompt-harem: <nome>": nome parziale, sinonimi, tutti i tipi.
+const SYNONYMS: Record<string, string[]> = {
+  pii: ['dati personali', 'anonimizzazione', 'anonimizza', 'gdpr', 'privacy', 'sensibili'],
+  ppt: ['powerpoint', 'slide', 'presentazione', 'deck'],
+  powerpoint: ['ppt', 'slide', 'presentazione', 'deck'],
+  slide: ['powerpoint', 'ppt', 'presentazione', 'deck'],
+  verbale: ['riunione', 'meeting', 'minuta', 'trascrizione'],
+  meeting: ['riunione', 'verbale'],
+  traduci: ['traduzione', 'traduttore'],
+  traduttore: ['traduzione', 'traduci'],
+  email: ['mail', 'posta'],
+  sistema: ['system'],
+  agente: ['agent'],
+  skill: ['skills']
+};
+
+const norm = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+const STOP = new Set(['il', 'lo', 'la', 'i', 'gli', 'le', 'un', 'una', 'di', 'da', 'per', 'con', 'e', 'del', 'della', 'template', 'prompt', 'harem', 'usa']);
+
+export async function fuzzyFind(src: Source, ref: string, limit = 5) {
+  const all = await listPrompts(src);
+  const tokens = norm(ref).split(' ').filter((t) => t && !STOP.has(t));
+  if (!tokens.length) return [];
+  const scored = all.map((p) => {
+    const title = norm(`${p.title} ${p.slug}`).split(' ');
+    const other = norm(`${p.description} ${p.tags.join(' ')} ${p.category} ${p.type}`).split(' ');
+    let score = 0;
+    for (const t of tokens) {
+      const alts = [t, ...(SYNONYMS[t] ?? []).flatMap((a) => a.split(' '))];
+      const hit = (words: string[]) => alts.some((a) => words.some((w) => w.startsWith(a) || (a.length >= 5 && a.startsWith(w) && w.length >= 4)));
+      score += hit(title) ? 1 : hit(other) ? 0.5 : 0;
+    }
+    return { p, score: score / tokens.length };
+  }).filter((x) => x.score >= 0.5).sort((a, b) => b.score - a.score);
+  if (!scored.length) return [];
+  // Se il migliore stacca nettamente gli altri, è l'unico candidato.
+  if (scored.length === 1 || scored[0].score - scored[1].score >= 0.3) return [scored[0].p];
+  return scored.filter((x) => x.score >= scored[0].score - 0.25).slice(0, limit).map((x) => x.p);
+}

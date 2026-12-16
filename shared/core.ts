@@ -192,20 +192,16 @@ function hasWord(text: string, term: string): boolean {
   return false;
 }
 
-/** Punteggio 0..1 per corrispondenza testuale: titolo 1, tag/categoria 0.8, descrizione 0.5, testo 0.3. */
+/** Punteggio 0..1 per corrispondenza testuale, solo su titolo (1) e descrizione (0.8). */
 export function keywordScore(p: PromptTemplate, query: string): number {
   const terms = fold(query).split(/\s+/).filter((t) => t.length > 1);
   if (!terms.length) return 0;
   const title = fold(p.title);
-  const meta = fold([p.category, p.tags.join(' '), p.framework, p.type].join(' '));
   const desc = fold(p.description);
-  const body = fold(p.body);
   let score = 0;
   for (const t of terms) {
     if (hasWord(title, t)) score += 1;
-    else if (hasWord(meta, t)) score += 0.8;
-    else if (hasWord(desc, t)) score += 0.5;
-    else if (hasWord(body, t)) score += 0.3;
+    else if (hasWord(desc, t)) score += 0.8;
   }
   return score / terms.length;
 }
@@ -220,8 +216,7 @@ export interface Ranked<T> {
 /**
  * Ricerca ibrida. Gli embedding Gemini danno similarità alte anche tra testi scollegati (0,55-0,70),
  * quindi la soglia semantica è relativa: un risultato passa solo se si stacca dalla media del catalogo
- * ed è vicino al migliore. Solo le corrispondenze su titolo, tag e categoria passano sempre e vengono prima;
- * una parola presente solo nella descrizione o nel testo non basta.
+ * ed è vicino al migliore. Le corrispondenze di parole chiave (solo su titolo e descrizione) passano sempre e vengono prima.
  */
 export function rankByQuery<T extends PromptTemplate>(
   items: T[],

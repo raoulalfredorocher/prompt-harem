@@ -88,11 +88,12 @@ export default function App() {
         setItems(data);
         setLoaded(true);
         // Riclassificazione una tantum dei template creati prima dei nuovi tipi.
-        if (!localStorage.getItem('ph-types-v2')) {
-          localStorage.setItem('ph-types-v2', '1');
+        // Regola: prompt di sistema → system, con allegati → skill, tutto il resto → prompt.
+        if (!localStorage.getItem('ph-types-v3')) {
+          localStorage.setItem('ph-types-v3', '1');
           for (const p of data) {
-            const t = /^prompt di sistema/i.test(p.title) ? 'system' : /powerpoint/i.test(p.title) ? 'skill' : null;
-            if (t && p.type !== t) setType(p.id, t).catch(() => undefined);
+            const t = /^prompt di sistema/i.test(p.title) || p.type === 'system' ? 'system' : p.attachments.length > 0 ? 'skill' : 'prompt';
+            if (p.type !== t) setType(p.id, t).catch(() => undefined);
           }
         }
       },

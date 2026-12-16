@@ -12,6 +12,7 @@ import { PromptCard } from './components/PromptCard';
 import { EditorModal } from './components/EditorModal';
 import { UseModal } from './components/UseModal';
 import { Modal } from './components/Modal';
+import { Guide } from './components/Guide';
 
 function blankTemplate(): PromptTemplate {
   const now = Date.now();
@@ -47,6 +48,7 @@ export default function App() {
   const [using, setUsing] = useState<PromptTemplate | null>(null);
   const [toast, setToast] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
+  const [view, setView] = useState<'catalog' | 'guide'>('catalog');
   const [newMenu, setNewMenu] = useState(false);
   const [jsonOpen, setJsonOpen] = useState(false);
   const [jsonText, setJsonText] = useState('');
@@ -281,6 +283,10 @@ export default function App() {
     <div className="app">
       <header className="topbar">
         <Logo />
+        <nav className="nav-tabs" aria-label="Sezioni">
+          <button aria-current={view === 'catalog' ? 'page' : undefined} onClick={() => setView('catalog')}>Catalogo</button>
+          <button aria-current={view === 'guide' ? 'page' : undefined} onClick={() => setView('guide')}>Prompt engineering</button>
+        </nav>
         <div className="topbar-actions">
           <div className="menu-wrap">
             <button className="btn btn-primary" onClick={() => setNewMenu(!newMenu)} aria-expanded={newMenu} aria-haspopup="menu">
@@ -313,8 +319,8 @@ export default function App() {
         </div>
       </header>
 
+      {view === 'guide' ? <Guide /> : <>
       <section className="search-hero">
-        <h1>Cosa devi fare?</h1>
         <div className="search-box">
           <svg className="search-icon" viewBox="0 0 24 24" aria-hidden><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
           <input
@@ -417,6 +423,7 @@ export default function App() {
           </>
         )}
       </main>
+      </>}
 
       {editing && (
         <EditorModal

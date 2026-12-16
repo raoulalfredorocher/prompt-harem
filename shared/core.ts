@@ -35,7 +35,7 @@ export interface PromptTemplate {
   embeddingModel?: string;
 }
 
-export const FRAMEWORKS = ['CO-STAR', 'RISEN', 'RTF', 'CRISPE', 'ReAct', 'CoT', 'Altro'] as const;
+export const FRAMEWORKS = ['RTF', 'RISEN', 'CO-STAR', 'CRISPE', 'RACE', 'CARE', 'TAG', 'APE', 'ReAct', 'CoT', 'Few-shot', 'Altro'] as const;
 export const TYPES: { value: PromptType; label: string }[] = [
   { value: 'prompt', label: 'Prompt' },
   { value: 'skill', label: 'Skill' },

@@ -59,7 +59,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .menu-user { font-size: 0.85rem; color: var(--muted); padding: 8px 12px; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
 
 /* Ricerca */
-.search-hero { padding: 28px 0 20px; }
+.search-hero { padding: 20px 0; }
 .search-hero h1 {
   font-family: var(--font-display); font-weight: 700;
   font-size: clamp(2rem, 5vw, 3.4rem); letter-spacing: -0.035em; line-height: 1.05;
@@ -251,3 +251,24 @@ textarea.mono { font: 0.9rem/1.6 var(--font-mono); }
 .menu-primary button { color: var(--primary-ink); font-weight: 600; }
 .menu-primary button:hover { background: #5f54a6; }
 .json-input { width: 100%; border: 1px solid var(--line); border-radius: 12px; padding: 12px; font: 0.88rem/1.6 var(--font-mono); }
+.nav-tabs { display: flex; gap: 4px; background: var(--surface); border: 1px solid var(--line); border-radius: 999px; padding: 4px; }
+.nav-tabs button { border: 0; background: none; padding: 7px 14px; border-radius: 999px; cursor: pointer; font-weight: 600; color: var(--muted); }
+.nav-tabs button[aria-current='page'] { background: var(--primary-soft); color: var(--primary); }
+.guide { padding: 24px 0; display: flex; flex-direction: column; gap: 40px; max-width: 980px; }
+.guide-title { font-family: var(--font-display); font-size: clamp(2rem, 5vw, 3rem); letter-spacing: -0.035em; margin: 0 0 10px; }
+.guide-sub { font-family: var(--font-display); font-size: 1.6rem; letter-spacing: -0.02em; margin: 0 0 14px; }
+.rules { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr)); gap: 14px; margin-top: 22px; }
+.rule { display: flex; gap: 14px; align-items: flex-start; background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 16px 18px; }
+.rule-dot { flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-family: var(--font-display); }
+.fw-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+.fw-card { background: var(--surface); border: 1px solid var(--line); border-radius: 22px; padding: 24px; display: flex; flex-direction: column; gap: 14px; }
+.fw-card header { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.fw-card h3 { font-family: var(--font-display); font-size: 2rem; letter-spacing: -0.03em; margin: 0; }
+.fw-full { color: var(--muted); }
+.fw-card p { margin: 0; max-width: 70ch; }
+.fw-diagram { width: 100%; max-width: 520px; height: auto; }
+.fw-parts { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px 16px; margin: 0; }
+.fw-parts dt { font-weight: 600; }
+.fw-parts dd { margin: 0; color: var(--muted); font-size: 0.92rem; }
+.fw-example { display: flex; flex-direction: column; gap: 6px; }
+@media (max-width: 640px) { .topbar { flex-wrap: wrap; } .nav-tabs { order: 3; width: 100%; } .nav-tabs button { flex: 1; padding: 7px 10px; } }

@@ -127,7 +127,7 @@ async function pub() {
 async function catalogBody(field, id) {
   const f = await pub();
   // Copie del catalogo superate da una versione approvata più recente nel repo: vale il repo finché l'app non ripubblica.
-  const stale = field === 'index' && /"coverageFull":\s*4\b/.test(f[field]?.stringValue ?? '');
+  const stale = field === 'index' && !/launchIndex/.test(f[field]?.stringValue ?? '');
   if (f[field]?.stringValue && !stale) return { body: f[field].stringValue, from: 'catalogo' };
   const cat = JSON.parse(await readFile(here('../seed/news-catalog.json'), 'utf8'));
   return { body: cat.items.find((t) => t.id === id).body, from: 'copia nel repo' };
@@ -145,7 +145,7 @@ function computeIndex(n, w, pre = false) {
   const v = vendor * w.vendor + cov * w.coverage + (s.impact / 10) * w.impact + (s.novelty / 10) * w.novelty + (s.relevance / 10) * w.relevance + AUTH(n.category) * w.authority - (s.hype / 10) * w.hype;
   return Math.max(1, Math.min(100, Math.round(v)));
 }
-const IX_V = 1;
+const IX_V = 2;
 const romeDay = (d) => new Date(d).toLocaleDateString('sv-SE', { timeZone: 'Europe/Rome' });
 async function scoreIndex(data, model, status, t0) {
   const { body, from } = await catalogBody('index', 'news-agente-raoul-index');
@@ -162,12 +162,24 @@ async function scoreIndex(data, model, status, t0) {
       let arr = JSON.parse((await generate(model, tpl.replace('{{notizie}}', JSON.stringify(input, null, 1)))).replace(/^```(?:json)?|```$/g, ''));
       if (!Array.isArray(arr)) arr = Object.values(arr).find(Array.isArray) ?? [];
       const num = (x) => Math.max(0, Math.min(10, Math.round(Number(x) || 0)));
-      arr.forEach((x, j) => { const it = batch.find((b) => b.id === x?.id) ?? batch[j]; if (it) it.ix = { v: IX_V, impact: num(x.impact), novelty: num(x.novelty), relevance: num(x.relevance), hype: num(x.hype) }; });
+      arr.forEach((x, j) => { const it = batch.find((b) => b.id === x?.id) ?? batch[j]; if (it) it.ix = { v: IX_V, impact: num(x.impact), novelty: num(x.novelty), relevance: num(x.relevance), hype: num(x.hype), event: typeof x.event === 'string' ? x.event.slice(0, 60) : '', launch: x.launch === true }; });
     } catch (e) { if (e instanceof Quota) { status.error = e.message; break; } console.log(`Index, lotto non valutato: ${e.message}`); }
     await sleep(GAP_MS);
   }
   // Il calcolo è deterministico: si rifà a ogni giro, così copertura e pesi aggiornati valgono subito.
-  for (const n of data.items) if (n.inDash && n.ai?.v === AI_V && n.ix) n.index = computeIndex(n, w); else delete n.index;
+  // Eventi: stesso nome di evento (normalizzato, senza nomi dei vendor) entro eventHours ore.
+  const ev = (n) => { let k = (n.ix?.event || '').toLowerCase(); for (const v of w.vendors ?? []) k = k.replaceAll(String(v).toLowerCase(), ''); return k.replace(/[^a-z0-9.]+/g, ' ').trim(); };
+  const H = (w.eventHours ?? 72) * 3600e3;
+  const scored = data.items.filter((n) => n.inDash && n.ai?.v === AI_V && n.ix);
+  const groups = new Map();
+  for (const n of scored) { const k = ev(n); if (k) (groups.get(k) ?? groups.set(k, []).get(k)).push(n); }
+  for (const n of data.items) { delete n.index; delete n.event; delete n.evCoverage; }
+  for (const n of scored) {
+    const g = (groups.get(ev(n)) ?? [n]).filter((x) => Math.abs(Date.parse(x.date) - Date.parse(n.date)) <= H);
+    n.event = ev(n) || n.id;
+    n.evCoverage = Math.max(n.coverage ?? 1, new Set(g.map((x) => x.source)).size);
+    n.index = g.some((x) => x.ix.launch) ? (w.launchIndex ?? 100) : computeIndex({ ...n, coverage: n.evCoverage }, w);
+  }
 }
 
 /* ---------- agente Selezione: al massimo maxPerDay notizie al giorno con Index >= minIndex ---------- */
@@ -176,12 +188,21 @@ async function select(data, status) {
   const r = block(body, 'rules');
   // Le scelte già pubblicate restano; i giri successivi aggiungono solo fino a maxPerDay.
   const ids = new Set(data.items.map((n) => n.id));
+  if (data.picksV !== 2) { data.picks = {}; data.picksV = 2; } // nuova regola per evento: si riparte da zero una volta
   const picks = Object.fromEntries(Object.entries(data.picks ?? {}).map(([d, l]) => [d, l.filter((id) => ids.has(id))]));
+  // Un solo articolo per evento: la fonte primaria (laboratorio), poi l'Index più alto, poi il più vecchio.
+  const prim = (n) => (/Lab Primari/i.test(n.category) ? 1 : 0);
+  const rep = new Map();
+  for (const n of data.items.filter((x) => x.inDash && typeof x.index === 'number').sort((a, b) => prim(b) - prim(a) || b.index - a.index || a.date.localeCompare(b.date))) if (!rep.has(n.event)) rep.set(n.event, n.id);
   const byDay = {};
-  for (const n of data.items) if (n.inDash && typeof n.index === 'number' && n.index >= r.minIndex) (byDay[romeDay(n.date)] ??= []).push(n);
+  for (const n of data.items) if (n.inDash && typeof n.index === 'number' && n.index >= r.minIndex && rep.get(n.event) === n.id) (byDay[romeDay(n.date)] ??= []).push(n);
   for (const [d, l] of Object.entries(byDay)) {
     const cur = picks[d] ?? [];
-    for (const n of l.sort((a, b) => b.index - a.index)) if (cur.length < r.maxPerDay && !cur.includes(n.id)) cur.push(n.id);
+    const taken = new Set(Object.values(picks).flat().map((id) => data.items.find((x) => x.id === id)?.event).filter(Boolean));
+    for (const n of l.sort((a, b) => b.index - a.index || prim(b) - prim(a) || a.date.localeCompare(b.date))) {
+      if (cur.length >= r.maxPerDay || cur.includes(n.id) || taken.has(n.event)) continue;
+      cur.push(n.id); taken.add(n.event);
+    }
     picks[d] = cur;
   }
   data.picks = Object.fromEntries(Object.entries(picks).filter(([, l]) => l.length).sort(([a], [b]) => b.localeCompare(a)));

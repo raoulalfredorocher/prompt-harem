@@ -19,7 +19,9 @@ function Linked({ text }: { text: string }) {
 const STEPS = ['Le fonti', 'Dashboard di notizie', 'Raoul News AI 24', 'Cabina social'];
 
 export function News({ live, canEdit, canDelete, notify, items }: { live: boolean; canEdit: boolean; canDelete: boolean; notify: (m: string) => void; items: PromptTemplate[] }) {
-  const [i, setI] = useState(0);
+  // Admin: tutti i passi. Lettori ed editor: solo il passo 3 "Raoul News AI 24".
+  const visible = canDelete ? STEPS.map((_, j) => j) : [2];
+  const [i, setI] = useState(visible[0]);
   const [cabin, setCabin] = useState<{ n: NewsItem; ai?: NewsAi } | null>(null);
   const [rows, setRows] = useState<SourceRow[]>(live ? [] : STATIC);
   const [editing, setEditing] = useState<SourceRow | null>(null);
@@ -27,8 +29,8 @@ export function News({ live, canEdit, canDelete, notify, items }: { live: boolea
   const active = rows.filter((r) => r.collect).length;
   const shown = onlyActive ? rows.filter((r) => r.collect) : rows;
   useEffect(() => {
-    if (!live) return;
-    if (canDelete) seedSourcesOnce().catch((e) => notify(`Fonti non caricate: ${e instanceof Error ? e.message : e}`));
+    if (!live || !canDelete) return;
+    seedSourcesOnce().catch((e) => notify(`Fonti non caricate: ${e instanceof Error ? e.message : e}`));
     return subscribeSources(setRows, (e) => notify(`Fonti non disponibili: ${e.message}`));
   }, [live, canDelete, notify]);
   const addRow = () => {
@@ -51,8 +53,8 @@ export function News({ live, canEdit, canDelete, notify, items }: { live: boolea
     <div className="guide-wrap">
       <h1 className="guide-title">Raoul News AI 24</h1>
       <nav className="sub-nav" aria-label="Passi">
-        {STEPS.map((s, j) => (
-          <button key={s} aria-current={i === j ? 'page' : undefined} onClick={() => go(j)}>{j + 1}. {s}</button>
+        {visible.length > 1 && visible.map((j) => (
+          <button key={STEPS[j]} aria-current={i === j ? 'page' : undefined} onClick={() => go(j)}>{j + 1}. {STEPS[j]}</button>
         ))}
       </nav>
       <div className="guide">
@@ -115,8 +117,10 @@ export function News({ live, canEdit, canDelete, notify, items }: { live: boolea
         </Modal>
       )}
       <div className="pager">
-        {i > 0 ? <button className="btn btn-ghost" onClick={() => go(i - 1)}>← {STEPS[i - 1]}</button> : <span />}
-        {i < STEPS.length - 1 && <button className="btn btn-primary" onClick={() => go(i + 1)}>Avanti: {STEPS[i + 1]} →</button>}
+        {visible.length > 1 && <>
+          {i > 0 ? <button className="btn btn-ghost" onClick={() => go(i - 1)}>← {STEPS[i - 1]}</button> : <span />}
+          {i < STEPS.length - 1 && <button className="btn btn-primary" onClick={() => go(i + 1)}>Avanti: {STEPS[i + 1]} →</button>}
+        </>}
       </div>
     </div>
   );

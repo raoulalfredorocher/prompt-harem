@@ -74,12 +74,13 @@ service cloud.firestore {
 
     // Fonti di Raoul News AI 24
     match /newsSources/{id} {
-      allow read: if canRead();
+      // Fonti e dashboard: solo admin (i lettori ed editor vedono solo il passo 3).
+      allow read: if isOwner();
       // Il job giornaliero (GitHub Actions, senza credenziali) legge solo le fonti attive per la raccolta:
       // nomi e URL di feed pubblici. La query deve filtrare collect == true.
       allow list: if resource.data.collect == true;
       allow delete: if isOwner();
-      allow create, update: if canEdit()
+      allow create, update: if isOwner()
         && request.resource.data.cells is list && request.resource.data.cells.size() == 8
         && request.resource.data.order is number;
     }
@@ -93,7 +94,7 @@ service cloud.firestore {
 
     // La tua opinione sulla notizia (solo Raoul la scrive; minimo 150 caratteri).
     match /newsOpinions/{id} {
-      allow read: if canRead();
+      allow read: if isOwner();
       allow write: if isOwner() && request.resource.data.text is string
         && request.resource.data.text.size() >= 150 && request.resource.data.text.size() <= 10000;
     }

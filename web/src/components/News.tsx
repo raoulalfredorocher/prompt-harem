@@ -4,7 +4,7 @@ import { Modal } from './Modal';
 import { deleteSource, saveSource, seedSourcesOnce, subscribeSources, type NewsItem, type SourceRow } from '../newsStore';
 import type { NewsAi } from '../newsAi';
 import type { PromptTemplate } from '../../../shared/core';
-import { NewsDashboard, SocialCabin } from './NewsDashboard';
+import { NewsDashboard, SocialCabin, TopNews } from './NewsDashboard';
 import SELECTION from '../../../news/selection.json';
 
 const PICK = new Map(SELECTION.sources.map((x) => [x.n, x]));
@@ -85,8 +85,9 @@ export function News({ live, canEdit, canDelete, notify, items }: { live: boolea
                 ))}</tbody>
               </table>
             </div>
-          </> : i === 1 ? <NewsDashboard items={items} isAdmin={canDelete} live={live} notify={notify} onCreateContent={(n, ai) => { setCabin({ n, ai }); go(3); }} />
-            : i === 3 ? <SocialCabin n={cabin?.n ?? null} ai={cabin?.ai} onBack={() => go(1)} /> : <p className="lead">Sezione in preparazione.</p>}
+          </> : i === 1 ? <NewsDashboard items={items} isAdmin={canDelete} live={live} notify={notify} />
+            : i === 2 ? <TopNews items={items} isAdmin={canDelete} live={live} notify={notify} onCreateContent={(n, ai) => { setCabin({ n, ai }); go(3); }} />
+            : i === 3 ? <SocialCabin n={cabin?.n ?? null} ai={cabin?.ai} onBack={() => go(2)} /> : <p className="lead">Sezione in preparazione.</p>}
         </section>
       </div>
       {editing && (

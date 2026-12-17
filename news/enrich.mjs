@@ -79,11 +79,77 @@ function clean(x, model) {
   };
 }
 
+let pubCache;
+/** Copia pubblica dei prompt del catalogo (public/newsPrompts), scritta dall'app all'apertura. */
+async function pub() {
+  if (pubCache) return pubCache;
+  try {
+    const r = await fetch(`https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(default)/documents/public/newsPrompts?key=${WEB_KEY}`);
+    pubCache = r.ok ? (await r.json()).fields ?? {} : {};
+  } catch { pubCache = {}; }
+  return pubCache;
+}
+/** Testo di un elemento del catalogo: copia pubblica se presente, altrimenti la copia nel repo. */
+async function catalogBody(field, id) {
+  const f = await pub();
+  if (f[field]?.stringValue) return { body: f[field].stringValue, from: 'catalogo' };
+  const cat = JSON.parse(await readFile(here('../seed/news-catalog.json'), 'utf8'));
+  return { body: cat.items.find((t) => t.id === id).body, from: 'copia nel repo' };
+}
+const block = (body, tag) => JSON.parse(body.match(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`))[1]);
+
+/* ---------- agente Raoul Index ---------- */
+const AUTH = (cat) => (/Lab Primari|Istituti/i.test(cat) ? 1 : /Blog|Paper/i.test(cat) ? 0.7 : /Testate/i.test(cat) ? 0.6 : 0.5);
+function computeIndex(n, w) {
+  const hay = [n.source, n.ai?.titleIt, ...(n.ai?.entities ?? []).map((e) => e.name)].join(' ').toLowerCase();
+  const vendor = (w.vendors ?? []).some((v) => hay.includes(String(v).toLowerCase())) ? 1 : 0;
+  const cov = Math.min(1, Math.max(0, ((n.coverage ?? 1) - 1) / Math.max(1, (w.coverageFull ?? 4) - 1)));
+  const s = n.ix ?? { impact: 0, novelty: 0, relevance: 0, hype: 0 };
+  const v = vendor * w.vendor + cov * w.coverage + (s.impact / 10) * w.impact + (s.novelty / 10) * w.novelty + (s.relevance / 10) * w.relevance + AUTH(n.category) * w.authority - (s.hype / 10) * w.hype;
+  return Math.max(1, Math.min(100, Math.round(v)));
+}
+const IX_V = 1;
+async function scoreIndex(data, model, status, t0) {
+  const { body, from } = await catalogBody('index', 'news-agente-raoul-index');
+  const w = block(body, 'weights');
+  status.indexPrompt = from;
+  const todo = data.items.filter((i) => i.ai?.v === AI_V && i.ix?.v !== IX_V);
+  console.log(`Raoul Index: ${todo.length} da valutare (prompt: ${from})`);
+  const tpl = body.replace(/<weights>[\s\S]*?<\/weights>/, '').replace(/<scoring>[\s\S]*?<\/scoring>/, '').replace(/<schedule>[\s\S]*?<\/schedule>/, '');
+  for (let k = 0; k < todo.length && model; k += 20) {
+    if (Date.now() - t0 > BUDGET_MS) break;
+    const batch = todo.slice(k, k + 20);
+    const input = batch.map((n) => ({ id: n.id, title: n.ai.titleIt, summary: n.ai.summary, source: n.source }));
+    try {
+      let arr = JSON.parse((await generate(model, tpl.replace('{{notizie}}', JSON.stringify(input, null, 1)))).replace(/^```(?:json)?|```$/g, ''));
+      if (!Array.isArray(arr)) arr = Object.values(arr).find(Array.isArray) ?? [];
+      const num = (x) => Math.max(0, Math.min(10, Math.round(Number(x) || 0)));
+      arr.forEach((x, j) => { const it = batch.find((b) => b.id === x?.id) ?? batch[j]; if (it) it.ix = { v: IX_V, impact: num(x.impact), novelty: num(x.novelty), relevance: num(x.relevance), hype: num(x.hype) }; });
+    } catch (e) { if (e instanceof Quota) { status.error = e.message; break; } console.log(`Index, lotto non valutato: ${e.message}`); }
+    await sleep(GAP_MS);
+  }
+  // Il calcolo è deterministico: si rifà a ogni giro, così copertura e pesi aggiornati valgono subito.
+  for (const n of data.items) if (n.ai?.v === AI_V && n.ix) n.index = computeIndex(n, w); else delete n.index;
+}
+
+/* ---------- agente Selezione: al massimo maxPerDay notizie al giorno con Index >= minIndex ---------- */
+async function select(data, status) {
+  const { body, from } = await catalogBody('selection', 'news-agente-selezione');
+  const r = block(body, 'rules');
+  const day = (d) => new Date(d).toLocaleDateString('sv-SE', { timeZone: 'Europe/Rome' });
+  const byDay = {};
+  for (const n of data.items) if (typeof n.index === 'number' && n.index >= r.minIndex) (byDay[day(n.date)] ??= []).push(n);
+  data.picks = Object.fromEntries(Object.entries(byDay).sort(([a], [b]) => b.localeCompare(a)).map(([d, l]) => [d, l.sort((a, b) => b.index - a.index).slice(0, r.maxPerDay).map((n) => n.id)]));
+  status.picks = Object.values(data.picks).reduce((a, l) => a + l.length, 0);
+  console.log(`Selezione (${from}): ${status.picks} notizie in ${Object.keys(data.picks).length} giorni`);
+}
+
 async function main() {
   const t0 = Date.now();
   const data = JSON.parse(await readFile(FILE, 'utf8'));
   const status = { at: new Date().toISOString(), done: 0, pending: 0, error: '' };
   const todo = data.items.filter((i) => i.ai?.v !== AI_V);
+  let model = '';
   if (!KEY) {
     status.error = 'Chiave Gemini assente: aggiungi il secret GEMINI_API_KEY';
   } else if (todo.length) {
@@ -92,15 +158,14 @@ async function main() {
     let tpl = cat.items.find((t) => t.id === 'news-capability-arricchimento').body;
     let rules = TRANSLATION_RULES;
     try {
-      const r = await fetch(`https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(default)/documents/public/newsPrompts?key=${WEB_KEY}`);
-      const f = r.ok ? (await r.json()).fields ?? {} : {};
+      const f = await pub();
       // La copia del catalogo vale solo se aggiornata alla classificazione v2 (l'app la ripubblica all'apertura).
       if (f.capability?.stringValue && !f.capability.stringValue.includes('Modelli: nuove release di modelli')) { tpl = f.capability.stringValue; status.prompt = 'catalogo'; } else status.prompt = 'copia nel repo';
       if (f.translationRules?.stringValue) rules = f.translationRules.stringValue;
     } catch { status.prompt = 'copia nel repo'; }
     console.log(`Prompt di arricchimento: ${status.prompt}`);
     try {
-      const model = await pickModel();
+      model = await pickModel();
       console.log(`Modello: ${model}. Da elaborare: ${todo.length}`);
       for (let k = 0; k < todo.length; k += BATCH) {
         if (Date.now() - t0 > BUDGET_MS) { status.error = 'tempo massimo del giro raggiunto, riprende al prossimo'; break; }
@@ -126,6 +191,9 @@ async function main() {
       }
     } catch (e) { status.error = e.message; }
   }
+  try { if (KEY && !model) model = await pickModel(); } catch { /* senza modello si ricalcola solo la parte deterministica */ }
+  try { await scoreIndex(data, model, status, t0); } catch (e) { console.log(`Raoul Index non calcolato: ${e.message}`); }
+  try { await select(data, status); } catch (e) { console.log(`Selezione non riuscita: ${e.message}`); }
   status.pending = data.items.filter((i) => i.ai?.v !== AI_V).length;
   if (!status.pending) status.error = '';
   data.enrichment = status;

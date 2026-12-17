@@ -20,12 +20,13 @@ function nextRun(): string {
 }
 
 function IndexBadge({ v, big }: { v: number; big?: boolean }) {
-  return <span className={`rindex ${big ? 'rindex-big' : ''}`} style={{ background: indexColor(v) }} title="Raoul Index (formula provvisoria)">{v}</span>;
+  return <span className={`rindex ${big ? 'rindex-big' : ''}`} style={{ background: indexColor(v) }} title="Raoul Index">{v}</span>;
 }
 
 interface Props { items: PromptTemplate[]; isAdmin: boolean; live: boolean; notify: (m: string) => void; onCreateContent: (n: NewsItem, ai?: NewsAi) => void }
+type DashProps = Omit<Props, 'onCreateContent'>;
 
-export function NewsDashboard({ items: catalog, isAdmin, live, notify, onCreateContent }: Props) {
+export function NewsDashboard({ items: catalog, isAdmin, live, notify }: DashProps) {
   const [data, setData] = useState<NewsFile | null | undefined>(() => cachedNews() ?? undefined);
   const [err, setErr] = useState('');
   const [q, setQ] = useState('');
@@ -113,7 +114,7 @@ export function NewsDashboard({ items: catalog, isAdmin, live, notify, onCreateC
     {failed.length > 0 && <details className="news-report"><summary>{failed.length} feed non raggiunti all'ultimo giro</summary>
       <ul>{failed.map((f) => <li key={f.feed}>{f.source}: {f.feed} ({f.error})</li>)}</ul></details>}
     {open && <Detail n={open} ai={ai.get(open.id)} all={items} aiMap={ai} index={idx.get(open.id) ?? 0} catalog={catalog} isAdmin={isAdmin} live={live} notify={notify} pendingNote={pendingNote}
-      onClose={() => setOpen(null)} onOpen={setOpen} onEntity={(e) => { setEntity(e); setRange('30'); setOpen(null); }} onCreate={() => { onCreateContent(open, ai.get(open.id)); setOpen(null); }} />}
+      onClose={() => setOpen(null)} onOpen={setOpen} onEntity={(e) => { setEntity(e); setRange('30'); setOpen(null); }} onCreate={() => undefined} />}
   </>;
 }
 
@@ -128,8 +129,8 @@ function related(n: NewsItem, all: NewsItem[], ai: Map<string, NewsAi>): NewsIte
   return [...same, ...scored].slice(0, 3);
 }
 
-function Detail({ n, ai, all, aiMap, index, catalog, isAdmin, live, notify, pendingNote, onClose, onOpen, onEntity, onCreate }: {
-  n: NewsItem; ai?: NewsAi; pendingNote: string; all: NewsItem[]; aiMap: Map<string, NewsAi>; index: number; catalog: PromptTemplate[]; isAdmin: boolean; live: boolean; notify: (m: string) => void;
+function Detail({ n, ai, all, aiMap, index, catalog, isAdmin, live, notify, pendingNote, onClose, onOpen, onEntity, onCreate, actions }: {
+  actions?: boolean; n: NewsItem; ai?: NewsAi; pendingNote: string; all: NewsItem[]; aiMap: Map<string, NewsAi>; index: number; catalog: PromptTemplate[]; isAdmin: boolean; live: boolean; notify: (m: string) => void;
   onClose: () => void; onOpen: (n: NewsItem) => void; onEntity: (e: string) => void; onCreate: () => void;
 }) {
   const [op, setOp] = useState('');
@@ -174,8 +175,9 @@ function Detail({ n, ai, all, aiMap, index, catalog, isAdmin, live, notify, pend
           <div><dt>Lettura</dt><dd>{n.readMin ? `${n.readMin} min` : 'n.d.'}</dd></div>
           <div><dt>Lingua originale</dt><dd>{LANG[n.lang ?? ''] ?? (n.lang || 'n.d.')}</dd></div>
           <div><dt>Fonte</dt><dd>{n.source} · {n.category}</dd></div>
-          <div><dt>Raoul Index</dt><dd>{index} su 100 <span className="meta">(formula provvisoria)</span></dd></div>
+          <div><dt>Raoul Index</dt><dd>{index} su 100</dd></div>
         </dl>
+        {!actions && <div className="modal-actions"><span className="spacer" /><a className="btn btn-primary" href={n.url} target="_blank" rel="noopener noreferrer">Leggi la fonte →</a></div>}
       </section>
 
       <section className="detail-area">
@@ -190,10 +192,10 @@ function Detail({ n, ai, all, aiMap, index, catalog, isAdmin, live, notify, pend
           : <p className="meta">Nessun altro articolo sullo stesso evento.</p>}
       </section>
 
-      <section className="detail-area">
+      {actions && <section className="detail-area">
         <h3 className="detail-area-title">3 · Azione</h3>
         <div className="detail-actions">
-          <button className="btn btn-ghost" onClick={onCreate}>Crea un contenuto</button>
+          {isAdmin && <button className="btn btn-ghost" onClick={onCreate}>Crea un contenuto</button>}
           {isAdmin && <button className="btn btn-ghost" disabled={!!busy} onClick={() => gen('whatsapp')}>{busy === 'whatsapp' ? 'Scrivo…' : 'Scrivi un messaggio veloce'}</button>}
           {isAdmin && <button className="btn btn-ghost" disabled={!!busy} onClick={() => gen('email')}>{busy === 'email' ? 'Scrivo…' : 'Scrivi una mail professionale'}</button>}
           <a className="btn btn-primary" href={n.url} target="_blank" rel="noopener noreferrer">Leggi la fonte →</a>
@@ -224,15 +226,45 @@ function Detail({ n, ai, all, aiMap, index, catalog, isAdmin, live, notify, pend
             {isAdmin && <button className="btn btn-ghost" onClick={() => setOpEdit(true)}>Modifica</button>}
           </div>
         </> : <p className="meta">Nessuna opinione.</p>}
-      </section>
+      </section>}
     </Modal>
   );
+}
+
+/** Sezione Raoul News AI 24: le notizie scelte dall'agente Selezione (al massimo 5 al giorno, Index almeno 80), con l'area Azione. */
+export function TopNews({ items: catalog, isAdmin, live, notify, onCreateContent }: Props) {
+  const [data, setData] = useState<NewsFile | null | undefined>(() => cachedNews() ?? undefined);
+  const [open, setOpen] = useState<NewsItem | null>(null);
+  useEffect(() => { loadNews().then(setData).catch(() => setData((x) => x ?? null)); }, []);
+  const items = useMemo(() => data?.items ?? [], [data]);
+  const ai = useMemo(() => new Map(items.filter((n) => n.ai?.titleIt && (n.ai.v ?? 0) >= AI_V).map((n) => [n.id, n.ai as NewsAi])), [items]);
+  const byId = useMemo(() => new Map(items.map((n) => [n.id, n])), [items]);
+  const days = Object.entries(data?.picks ?? {}).map(([d, ids]) => [d, ids.map((id) => byId.get(id)).filter(Boolean) as NewsItem[]] as const).filter(([, l]) => l.length);
+  if (data === undefined) return <p className="lead">Caricamento delle notizie…</p>;
+  return <>
+    <p className="lead">Al massimo 5 notizie al giorno, solo con Raoul Index almeno 80. Se nessuna notizia del giorno ci arriva, il giorno resta vuoto.</p>
+    {!days.length && <p className="meta">Nessuna notizia ha ancora raggiunto un Raoul Index di 80.</p>}
+    {days.map(([d, list]) => <section key={d}>
+      <h3 className="detail-sub">{new Date(`${d}T12:00:00`).toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long' })}</h3>
+      <div className="news-grid">{list.map((x) => {
+        const a = ai.get(x.id);
+        return <article key={x.id} className="card news-card">
+          <div className="card-top"><IndexBadge v={x.index ?? 0} /><span className="meta">{x.source}</span></div>
+          <h3 className="card-title"><button className="link-btn" onClick={() => setOpen(x)}>{a?.titleIt || x.title}</button></h3>
+          <p className="card-desc">{a?.summary || x.excerpt}</p>
+          <footer className="card-foot"><span className="spacer" /><button className="btn btn-ghost" onClick={() => setOpen(x)}>Azione</button><a className="btn btn-primary" href={x.url} target="_blank" rel="noopener noreferrer">Leggi →</a></footer>
+        </article>;
+      })}</div>
+    </section>)}
+    {open && <Detail actions n={open} ai={ai.get(open.id)} all={items} aiMap={ai} index={open.index ?? 0} catalog={catalog} isAdmin={isAdmin} live={live} notify={notify} pendingNote=""
+      onClose={() => setOpen(null)} onOpen={setOpen} onEntity={() => undefined} onCreate={() => { onCreateContent(open, ai.get(open.id)); setOpen(null); }} />}
+  </>;
 }
 
 export function SocialCabin({ n, ai, onBack }: { n: NewsItem | null; ai?: NewsAi; onBack: () => void }) {
   return <>
     <p className="lead">Cabina social: qui creerai i contenuti a partire dalle notizie. Sezione in preparazione.</p>
     {n && <article className="card news-card"><h3 className="card-title">{ai?.titleIt || n.title}</h3><p className="card-desc">{ai?.summary || n.excerpt}</p><footer className="card-foot"><strong className="news-source">{n.source}</strong><span className="spacer" /><a className="btn btn-primary" href={n.url} target="_blank" rel="noopener noreferrer">Leggi →</a></footer></article>}
-    <div><button className="btn btn-ghost" onClick={onBack}>← Torna alla Dashboard</button></div>
+    <div><button className="btn btn-ghost" onClick={onBack}>← Torna a Raoul News AI 24</button></div>
   </>;
 }

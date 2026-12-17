@@ -169,6 +169,17 @@ function LessonPage({ l, n, items, onOpen }: { l: Lesson; n: number; items: Prom
           ))}
         </ol>
       )}
+      {l.table && (
+        <section className="guide-block">
+          <h2 className="guide-sub">{l.table.title}</h2>
+          <div className="choose-table-wrap">
+            <table className="choose-table">
+              <thead><tr>{l.table.head.map((h) => <th key={h}>{h}</th>)}</tr></thead>
+              <tbody>{l.table.rows.map((r) => <tr key={r[0]}>{r.map((c, i) => <td key={i}>{i === 0 ? <strong>{c}</strong> : c}</td>)}</tr>)}</tbody>
+            </table>
+          </div>
+        </section>
+      )}
       {l.takeaway && <div className="combo"><strong>Da ricordare.</strong> {l.takeaway}</div>}
     </div>
   );

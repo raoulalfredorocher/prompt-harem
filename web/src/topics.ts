@@ -18,6 +18,7 @@ export interface Lesson {
   steps: Step[];
   framework?: boolean;
   takeaway?: string;
+  table?: { title: string; head: string[]; rows: string[][] };
 }
 
 export const LESSONS: Lesson[] = [
@@ -36,6 +37,31 @@ export const LESSONS: Lesson[] = [
       { title: 'Di\' cosa fare, non solo cosa evitare', body: ['Una lista di divieti dice al modello cosa non fare, ma non cosa fare al posto loro.', 'Descrivi il risultato che vuoi ottenere.'], before: 'Non usare elenchi. Non essere prolisso.', after: 'Scrivi un paragrafo di al massimo 100 parole, in prosa scorrevole.' },
       { title: 'Prova, misura, migliora', body: ['Il primo prompt raramente è perfetto. Provalo su qualche caso reale, guarda dove sbaglia e cambia una cosa alla volta.', 'Quando funziona bene, salvalo qui nel catalogo: così non riparti da zero la volta dopo.'] }
     ]
+  },
+  {
+    id: 'types', label: 'I tipi', title: 'Prompt template, prompt di sistema, skill, capability e agenti',
+    what: 'Nel catalogo ogni elemento ha un tipo. I cinque tipi non sono sinonimi: indicano quanto lavoro fa l\'elemento da solo e dove si inserisce in una soluzione AI.',
+    why: 'Il tipo ti dice come riusare un elemento. Un prompt template si compila e si invia. Una capability si integra in un processo e deve dare sempre lo stesso formato. Un agente decide da solo i passi, quindi richiede controlli e limiti.',
+    analogy: 'Pensa a un ufficio. Il prompt template è un modulo prestampato. Il prompt di sistema è il mansionario del dipendente. La skill è una procedura operativa con i suoi allegati. La capability è un servizio interno con un contratto preciso, come l\'ufficio protocollo. L\'agente è il dipendente che riceve un obiettivo e organizza il lavoro usando tutto il resto.',
+    takeaway: 'Dal template all\'agente cresce l\'autonomia, e con essa servono test, limiti e tracciabilità. Usa il tipo più semplice che risolve il problema.',
+    steps: [
+      { title: 'Prompt template', body: ['Un testo riutilizzabile con delle variabili da compilare, scritte tra doppie graffe come {{trascrizione}}. Lo usi una volta, per un compito preciso, e leggi tu il risultato.', 'Usalo quando il compito si ripete ma serve sempre un essere umano che legga e decida.', 'Nel tuo catalogo: il verbale di riunione in azioni e il traduttore.'], term: { word: 'Variabile', def: 'un segnaposto, come {{lingua}}, che sostituisci con il valore del momento.' }, example: 'Dalla trascrizione qui sotto estrai decisioni, azioni con responsabile e scadenza, e punti aperti.\n\n<trascrizione>\n{{trascrizione}}\n</trascrizione>' },
+      { title: 'Prompt di sistema', body: ['Le istruzioni permanenti che definiscono chi è l\'assistente, cosa può fare e con quali regole. Non si invia a ogni richiesta: si imposta una volta e vale per tutta la conversazione o per tutta l\'applicazione.', 'Usalo quando costruisci un assistente per un cliente, per esempio l\'help desk interno di un\'azienda di facility management, e vuoi che tono, limiti e procedure restino costanti.'], term: { word: 'System prompt', def: 'il nome inglese; nelle API è un campo separato dai messaggi dell\'utente.' }, example: 'Sei l\'assistente dell\'help desk manutenzione di <cliente>.\nRispondi solo su impianti, ticket e contratti di servizio.\nNon fornire mai prezzi: rimanda all\'ufficio commerciale.\nSe la richiesta riguarda la sicurezza delle persone, indica subito il numero di emergenza.' },
+      { title: 'Skill', body: ['Un pacchetto di istruzioni più materiali di riferimento, come modelli, esempi e linee guida grafiche, che insegna al modello a svolgere un tipo di lavoro completo. Il modello la carica solo quando serve.', 'Usala per lavori articolati che richiedono uno standard aziendale: una presentazione con il template del cliente, un\'offerta tecnica, un report con una struttura fissa.', 'Nel tuo catalogo: la presentazione PowerPoint, con i file di riferimento collegati su Google Drive.'], term: { word: 'Skill', def: 'in Claude è una cartella con un file SKILL.md di istruzioni e gli eventuali allegati.' } },
+      { title: 'Capability', body: ['Una funzione singola e ben definita, con un ingresso e un\'uscita precisi, di solito in JSON. È pensata per essere chiamata da un programma o da un agente, non letta da una persona.', 'Deve essere prevedibile: stesso formato a ogni chiamata, temperatura bassa, casi limite gestiti. Per questo si testa come un componente software.', 'Nel tuo catalogo: il rilevatore di PII e le capability di pseudonimizzazione, anonimizzazione e mascheramento.'], term: { word: 'PII', def: 'Personally Identifiable Information, cioè i dati che identificano una persona.' }, example: 'Ingresso: { "text": "Mario Rossi, tel. 333 1234567, ha segnalato un guasto." }\nUscita: { "pii": [ { "type": "PERSON", "value": "Mario Rossi" }, { "type": "PHONE", "value": "333 1234567" } ] }' },
+      { title: 'Agente', body: ['Un sistema che riceve un obiettivo e decide da solo i passi per raggiungerlo: quali strumenti usare, in che ordine, quando fermarsi. Combina un prompt di sistema, delle capability e spesso delle skill.', 'Usalo quando i passi cambiano caso per caso e non si possono fissare prima. Richiede limiti chiari: quali azioni può fare da solo, quali richiedono approvazione, quanti tentativi al massimo.', 'Esempio da produzione: un agente che riceve le email dei fornitori, usa il rilevatore di PII prima di inviarle a un modello esterno, apre il ticket nel CMMS e chiede conferma solo per gli ordini sopra una soglia.'], term: { word: 'Tool', def: 'uno strumento che l\'agente può chiamare, per esempio una capability o un\'API del cliente.' } }
+    ],
+    table: {
+      title: 'Confronto rapido',
+      head: ['Tipo', 'Cos\'è', 'Chi lo usa', 'Uscita', 'Quando sceglierlo', 'Nel tuo catalogo'],
+      rows: [
+        ['Prompt template', 'Testo con variabili', 'Una persona', 'Testo da leggere', 'Compito ripetuto, decide una persona', 'Verbale di riunione, traduttore'],
+        ['Prompt di sistema', 'Regole permanenti dell\'assistente', 'Un\'applicazione o una chat', 'Comportamento costante', 'Assistente dedicato a un cliente o a un processo', 'I prompt di sistema salvati'],
+        ['Skill', 'Istruzioni più materiali di riferimento', 'Il modello, quando serve', 'Un deliverable completo', 'Lavoro articolato con standard aziendale', 'Presentazione PowerPoint'],
+        ['Capability', 'Funzione con ingresso e uscita fissi', 'Un programma o un agente', 'JSON prevedibile', 'Passo automatico dentro un processo', 'Rilevatore di PII, anonimizzazione'],
+        ['Agente', 'Sistema che pianifica e usa strumenti', 'Lavora in autonomia', 'Azioni e risultati', 'Passi variabili caso per caso', 'Gli agenti salvati']
+      ]
+    }
   },
   {
     id: 'structure', label: 'La struttura', title: 'Come organizzare un prompt lungo',

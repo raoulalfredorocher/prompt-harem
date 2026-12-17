@@ -195,5 +195,33 @@
         "https://t.me/s/datapizza"
       ]
     }
-  ]
+  ],
+  "apify": {
+    "note": "Account X tecnici e autorevoli letti con Apify (solo cron e avvio manuale). Tetto: si salta il giro se la spesa Apify del mese supera monthlyCapUsd.",
+    "actor": "kaitoeasyapi~twitter-x-data-tweet-scraper-pay-per-result-cheapest",
+    "rows": [
+      83,
+      84,
+      85,
+      86,
+      87,
+      89,
+      90,
+      91,
+      92,
+      93,
+      94,
+      95,
+      96,
+      97,
+      98,
+      99,
+      100,
+      101,
+      102
+    ],
+    "maxItemsPerHandle": 20,
+    "maxRunUsd": 0.15,
+    "monthlyCapUsd": 4
+  }
 }

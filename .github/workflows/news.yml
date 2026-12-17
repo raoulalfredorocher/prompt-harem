@@ -1,6 +1,7 @@
 # Raoul News AI 24: raccolta giornaliera delle notizie AI dai feed RSS/Atom delle fonti attive.
 # Gira ogni giorno alle 04:30 UTC = 23:30 a New York (ora solare; 00:30 con l'ora legale), cioè a giornata USA chiusa.
-# Salva news.json sul branch news-data, che l'app legge da raw.githubusercontent.com. Nessun segreto richiesto.
+# Salva news.json sul branch news-data, che l'app legge da raw.githubusercontent.com.
+# Secret facoltativo APIFY_TOKEN: aggiunge gli account X via Apify, con tetto di spesa mensile (news/selection.json).
 name: Raccolta notizie
 
 on:
@@ -33,6 +34,10 @@ jobs:
           git fetch --depth=1 origin news-data 2>/dev/null && git show FETCH_HEAD:news.json > data/news.json || echo "Primo giro: archivio vuoto"
       - name: Raccolta
         run: node news/collect.mjs data/news.json
+        env:
+          # Apify (account X) solo nel giro schedulato e nell'avvio manuale, mai sui push.
+          APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
+          APIFY: ${{ github.event_name != 'push' && 'on' || 'off' }}
       - name: Pubblica news.json
         working-directory: data
         run: |

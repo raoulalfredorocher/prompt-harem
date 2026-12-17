@@ -75,6 +75,34 @@ export function parseFeed(xml) {
   }).filter((i) => i.title && /^https?:\/\//.test(i.link));
 }
 
+/* ---------- X via Apify (a pagamento: tetto mensile e per giro) ---------- */
+async function collectApify(now) {
+  const token = process.env.APIFY_TOKEN;
+  if (!token || process.env.APIFY !== 'on') { console.log('Apify: non attivo in questo giro.'); return null; }
+  const sel = JSON.parse(await readFile(here('./selection.json'), 'utf8')).apify;
+  const ts = await readFile(here('../web/src/news-sources.ts'), 'utf8');
+  const rows = JSON.parse(ts.slice(ts.indexOf('= [', ts.indexOf('export const SOURCES:')) + 2).replace(/;\s*$/, ''));
+  const api = 'https://api.apify.com/v2';
+  const lim = await fetch(`${api}/users/me/limits`, { headers: { Authorization: `Bearer ${token}` } }).then((r) => r.json());
+  const spent = Number(lim?.data?.current?.monthlyUsageUsd) || 0;
+  if (spent >= sel.monthlyCapUsd) { console.log(`Apify: spesa del mese ${spent.toFixed(2)} $ ≥ tetto ${sel.monthlyCapUsd} $, giro saltato.`); return { spent, skipped: true, items: [] }; }
+  const accounts = sel.rows.map((n) => { const c = rows[n - 1] || []; const h = (c[4] || '').match(/x\.com\/([A-Za-z0-9_]+)/)?.[1]; return h && { h: h.toLowerCase(), n, name: c[2], category: c[1], market: c[5] }; }).filter(Boolean);
+  const day = new Date(now - 2 * 864e5).toISOString().slice(0, 10);
+  const input = { searchTerms: accounts.map((a) => `from:${a.h} since:${day} -filter:replies -filter:retweets`), queryType: 'Latest', maxItems: sel.maxItemsPerHandle };
+  const r = await fetch(`${api}/acts/${sel.actor}/run-sync-get-dataset-items?timeout=280&maxTotalChargeUsd=${sel.maxRunUsd}`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(input), signal: AbortSignal.timeout(300000) });
+  if (!r.ok) throw new Error(`Apify HTTP ${r.status}: ${(await r.text()).slice(0, 200)}`);
+  const data = await r.json();
+  const by = new Map(accounts.map((a) => [a.h, a]));
+  const items = (Array.isArray(data) ? data : []).filter((t) => t.url && t.text && !t.isRetweet && !t.isReply).map((t) => {
+    const a = by.get(String(t.author?.userName || '').toLowerCase()) || { n: 0, name: t.author?.name || 'X', category: 'X / Twitter', market: '' };
+    const text = t.text.replace(/https:\/\/t\.co\/\S+/g, '').replace(/\s+/g, ' ').trim();
+    const media = (t.extendedEntities?.media || t.entities?.media || t.media || [])[0];
+    return { s: { id: `s${String(a.n).padStart(4, '0')}`, name: a.name, category: a.category, market: a.market }, it: { title: text, link: t.url, excerpt: '', image: media?.media_url_https || '', date: t.createdAt || '' } };
+  });
+  console.log(`Apify: ${data.length ?? 0} tweet ricevuti, ${items.length} utili. Spesa del mese prima del giro: ${spent.toFixed(2)} $.`);
+  return { spent, items };
+}
+
 /* ---------- canali Telegram pubblici (t.me/s/<canale>): HTML gratuito, senza login ---------- */
 export function parseTelegram(html) {
   const out = [];
@@ -147,8 +175,22 @@ async function main() {
     report.push({ source: s.name, feed: f, ok: true, found: r.value.items.length, added: n });
   });
 
+  let apify = null;
+  try { apify = await collectApify(now); } catch (e) { console.log(`Apify: errore (${e.message})`); report.push({ source: 'X via Apify', feed: 'apify', ok: false, error: e.message }); }
+  if (apify?.items.length) {
+    let n = 0;
+    for (const { s, it } of apify.items) {
+      const t = Date.parse(it.date); const ts = Number.isFinite(t) ? Math.min(t, now) : now;
+      const key = normUrl(it.link);
+      if (ts < since || seen.has(key)) continue;
+      seen.set(key, { id: hash(key), title: cut(it.title, 220), url: it.link, source: s.name, sourceId: s.id, category: s.category, market: s.market, date: new Date(ts).toISOString(), excerpt: it.title.length > 220 ? cut(it.title, 320) : '', image: /^https:\/\//.test(it.image) ? it.image : '', collectedAt: new Date(now).toISOString() });
+      n++; added++;
+    }
+    report.push({ source: 'X via Apify', feed: 'apify', ok: true, found: apify.items.length, added: n });
+  }
+
   const items = [...seen.values()].filter((i) => Date.parse(i.date) >= since).sort((a, b) => b.date.localeCompare(a.date)).slice(0, MAX_ITEMS);
-  const out = { updatedAt: new Date(now).toISOString(), origin, sources: sources.length, added, items, report };
+  const out = { updatedAt: new Date(now).toISOString(), origin, sources: sources.length, added, apifySpentUsd: apify?.spent ?? null, items, report };
   await writeFile(OUT, JSON.stringify(out, null, 1));
   for (const r of report) console.log(`${r.ok ? '✓' : '✗'} ${r.source} — ${r.feed} ${r.ok ? `(${r.found} letti, ${r.added} nuovi)` : r.error}`);
   console.log(`Nuove notizie: ${added}. Totale in archivio: ${items.length}.`);

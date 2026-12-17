@@ -261,7 +261,7 @@ async function main() {
 
   const items = cluster([...seen.values()].map((i) => ({ ...i, title: i.title.replace(/[\u2010\u2011\u2012]/g, '-') })).filter((i) => Date.parse(i.date) >= since).sort((a, b) => b.date.localeCompare(a.date)).slice(0, MAX_ITEMS))
     .map((i) => ({ ...i, lang: i.lang || detectLang(`${i.title} ${i.excerpt}`), kwCategories: keywordCategories(`${i.title} ${i.excerpt}`) }));
-  const out = { updatedAt: new Date(now).toISOString(), origin, sources: sources.length, added, apifySpentUsd: apify?.spent ?? null, items, report };
+  const out = { updatedAt: new Date(now).toISOString(), origin, sources: sources.length, added, apifySpentUsd: apify?.spent ?? null, picks: prev.picks ?? {}, items, report };
   await writeFile(OUT, JSON.stringify(out, null, 1));
   for (const r of report) console.log(`${r.ok ? '✓' : '✗'} ${r.source} — ${r.feed} ${r.ok ? `(${r.found} letti, ${r.added} nuovi)` : r.error}`);
   console.log(`Nuove notizie: ${added}. Totale in archivio: ${items.length}.`);

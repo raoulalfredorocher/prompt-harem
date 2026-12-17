@@ -42,9 +42,10 @@ export function NewsDashboard({ items: catalog, isAdmin, live, notify }: DashPro
   useEffect(() => setPage(1), [q, cats, src, range, minIdx, entity]);
 
   const items = useMemo(() => data?.items ?? [], [data]);
-  const ai = useMemo(() => new Map(items.filter((n) => n.ai?.titleIt && (n.ai.v ?? 0) >= AI_V).map((n) => [n.id, n.ai as NewsAi])), [items]);
+  const ai = useMemo(() => new Map(items.filter((n) => n.ai?.titleIt && (n.ai.v ?? 0) >= AI_V && n.inDash !== false).map((n) => [n.id, n.ai as NewsAi])), [items]);
   const idx = useMemo(() => new Map(items.map((n) => [n.id, raoulIndex(n, ai.get(n.id))])), [items, ai]);
   const enr = data?.enrichment;
+  const hidden = items.filter((n) => n.inDash !== false && !ai.has(n.id)).length;
   const pendingNote = enr?.error ? `Non ancora tradotta: ${enr.error}.` : `Non ancora tradotta: arriva con il prossimo giro (${nextRun()}).`;
 
   const srcs = useMemo(() => [...new Set(items.map((x) => x.source))].sort(), [items]);
@@ -65,8 +66,8 @@ export function NewsDashboard({ items: catalog, isAdmin, live, notify }: DashPro
   if (data === undefined) return <p className="lead">Caricamento delle notizie…</p>;
   if (!data) return <p className="lead">{err ? `Notizie non disponibili (${err}).` : 'La prima raccolta non è ancora avvenuta.'}</p>;
   return <>
-    <p className="lead">Aggiornato {fmt(data.updatedAt)} · {data.sources} fonti attive · raccolta ogni giorno alle 23:30 di New York (05:30 in Italia). Storico: 30 giorni.</p>
-    {items.length > ai.size && <p className={`news-progress ${enr?.error ? 'warn' : ''}`}>{items.length - ai.size} notizie nascoste finché non sono tradotte e classificate. {enr?.error ? `Ultimo errore: ${enr.error}.` : ''} Prossimo giro alle {nextRun()}.</p>}
+    <p className="lead">Aggiornato {fmt(data.updatedAt)} · {data.sources} fonti attive · al massimo 50 notizie al giorno, aggiornate alle 05:30, 12:30 e 18:30. Storico: 30 giorni.</p>
+    {hidden > 0 && <p className={`news-progress ${enr?.error ? 'warn' : ''}`}>{hidden} notizie nascoste finché non sono tradotte e classificate. {enr?.error ? `Ultimo errore: ${enr.error}.` : ''} Prossimo giro alle {nextRun()}.</p>}
     {!enr && <p className="news-progress">Traduzione e classificazione in italiano: in attesa del primo giro del job.</p>}
     <div className="filters news-filters">
       <input className="news-search" type="search" placeholder="Cerca nelle notizie" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Cerca nelle notizie" />
@@ -195,7 +196,7 @@ function Detail({ n, ai, all, aiMap, index, catalog, isAdmin, live, notify, pend
       {actions && <section className="detail-area">
         <h3 className="detail-area-title">3 · Azione</h3>
         <div className="detail-actions">
-          {isAdmin && <button className="btn btn-ghost" onClick={onCreate}>Crea un contenuto</button>}
+          {isAdmin && <button className="btn btn-ghost" disabled={!opSaved || len < OPINION_MIN} title={!opSaved || len < OPINION_MIN ? 'Prima salva il tuo parere (minimo 150 caratteri)' : ''} onClick={onCreate}>Crea un contenuto</button>}
           {isAdmin && <button className="btn btn-ghost" disabled={!!busy} onClick={() => gen('whatsapp')}>{busy === 'whatsapp' ? 'Scrivo…' : 'Scrivi un messaggio veloce'}</button>}
           {isAdmin && <button className="btn btn-ghost" disabled={!!busy} onClick={() => gen('email')}>{busy === 'email' ? 'Scrivo…' : 'Scrivi una mail professionale'}</button>}
           <a className="btn btn-primary" href={n.url} target="_blank" rel="noopener noreferrer">Leggi la fonte →</a>
@@ -237,7 +238,7 @@ export function TopNews({ items: catalog, isAdmin, live, notify, onCreateContent
   const [open, setOpen] = useState<NewsItem | null>(null);
   useEffect(() => { loadNews().then(setData).catch(() => setData((x) => x ?? null)); }, []);
   const items = useMemo(() => data?.items ?? [], [data]);
-  const ai = useMemo(() => new Map(items.filter((n) => n.ai?.titleIt && (n.ai.v ?? 0) >= AI_V).map((n) => [n.id, n.ai as NewsAi])), [items]);
+  const ai = useMemo(() => new Map(items.filter((n) => n.ai?.titleIt && (n.ai.v ?? 0) >= AI_V && n.inDash !== false).map((n) => [n.id, n.ai as NewsAi])), [items]);
   const byId = useMemo(() => new Map(items.map((n) => [n.id, n])), [items]);
   const days = Object.entries(data?.picks ?? {}).map(([d, ids]) => [d, ids.map((id) => byId.get(id)).filter(Boolean) as NewsItem[]] as const).filter(([, l]) => l.length);
   if (data === undefined) return <p className="lead">Caricamento delle notizie…</p>;

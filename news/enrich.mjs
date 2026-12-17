@@ -101,20 +101,22 @@ const block = (body, tag) => JSON.parse(body.match(new RegExp(`<${tag}>([\\s\\S]
 
 /* ---------- agente Raoul Index ---------- */
 const AUTH = (cat) => (/Lab Primari|Istituti/i.test(cat) ? 1 : /Blog|Paper/i.test(cat) ? 0.7 : /Testate/i.test(cat) ? 0.6 : 0.5);
-function computeIndex(n, w) {
-  const hay = [n.source, n.ai?.titleIt, ...(n.ai?.entities ?? []).map((e) => e.name)].join(' ').toLowerCase();
+function computeIndex(n, w, pre = false) {
+  const hay = [n.source, n.title, n.ai?.titleIt, ...(n.ai?.entities ?? []).map((e) => e.name)].join(' ').toLowerCase();
   const vendor = (w.vendors ?? []).some((v) => hay.includes(String(v).toLowerCase())) ? 1 : 0;
   const cov = Math.min(1, Math.max(0, ((n.coverage ?? 1) - 1) / Math.max(1, (w.coverageFull ?? 4) - 1)));
-  const s = n.ix ?? { impact: 0, novelty: 0, relevance: 0, hype: 0 };
+  // pre: stima senza LLM (giudizi medi), per scegliere le notizie da elaborare.
+  const s = pre ? { impact: 5, novelty: 5, relevance: 5, hype: 0 } : n.ix ?? { impact: 0, novelty: 0, relevance: 0, hype: 0 };
   const v = vendor * w.vendor + cov * w.coverage + (s.impact / 10) * w.impact + (s.novelty / 10) * w.novelty + (s.relevance / 10) * w.relevance + AUTH(n.category) * w.authority - (s.hype / 10) * w.hype;
   return Math.max(1, Math.min(100, Math.round(v)));
 }
 const IX_V = 1;
+const romeDay = (d) => new Date(d).toLocaleDateString('sv-SE', { timeZone: 'Europe/Rome' });
 async function scoreIndex(data, model, status, t0) {
   const { body, from } = await catalogBody('index', 'news-agente-raoul-index');
   const w = block(body, 'weights');
   status.indexPrompt = from;
-  const todo = data.items.filter((i) => i.ai?.v === AI_V && i.ix?.v !== IX_V);
+  const todo = data.items.filter((i) => i.inDash && i.ai?.v === AI_V && i.ix?.v !== IX_V);
   console.log(`Raoul Index: ${todo.length} da valutare (prompt: ${from})`);
   const tpl = body.replace(/<weights>[\s\S]*?<\/weights>/, '').replace(/<scoring>[\s\S]*?<\/scoring>/, '').replace(/<schedule>[\s\S]*?<\/schedule>/, '');
   for (let k = 0; k < todo.length && model; k += 20) {
@@ -130,17 +132,24 @@ async function scoreIndex(data, model, status, t0) {
     await sleep(GAP_MS);
   }
   // Il calcolo è deterministico: si rifà a ogni giro, così copertura e pesi aggiornati valgono subito.
-  for (const n of data.items) if (n.ai?.v === AI_V && n.ix) n.index = computeIndex(n, w); else delete n.index;
+  for (const n of data.items) if (n.inDash && n.ai?.v === AI_V && n.ix) n.index = computeIndex(n, w); else delete n.index;
 }
 
 /* ---------- agente Selezione: al massimo maxPerDay notizie al giorno con Index >= minIndex ---------- */
 async function select(data, status) {
   const { body, from } = await catalogBody('selection', 'news-agente-selezione');
   const r = block(body, 'rules');
-  const day = (d) => new Date(d).toLocaleDateString('sv-SE', { timeZone: 'Europe/Rome' });
+  // Le scelte già pubblicate restano; i giri successivi aggiungono solo fino a maxPerDay.
+  const ids = new Set(data.items.map((n) => n.id));
+  const picks = Object.fromEntries(Object.entries(data.picks ?? {}).map(([d, l]) => [d, l.filter((id) => ids.has(id))]));
   const byDay = {};
-  for (const n of data.items) if (typeof n.index === 'number' && n.index >= r.minIndex) (byDay[day(n.date)] ??= []).push(n);
-  data.picks = Object.fromEntries(Object.entries(byDay).sort(([a], [b]) => b.localeCompare(a)).map(([d, l]) => [d, l.sort((a, b) => b.index - a.index).slice(0, r.maxPerDay).map((n) => n.id)]));
+  for (const n of data.items) if (n.inDash && typeof n.index === 'number' && n.index >= r.minIndex) (byDay[romeDay(n.date)] ??= []).push(n);
+  for (const [d, l] of Object.entries(byDay)) {
+    const cur = picks[d] ?? [];
+    for (const n of l.sort((a, b) => b.index - a.index)) if (cur.length < r.maxPerDay && !cur.includes(n.id)) cur.push(n.id);
+    picks[d] = cur;
+  }
+  data.picks = Object.fromEntries(Object.entries(picks).filter(([, l]) => l.length).sort(([a], [b]) => b.localeCompare(a)));
   status.picks = Object.values(data.picks).reduce((a, l) => a + l.length, 0);
   console.log(`Selezione (${from}): ${status.picks} notizie in ${Object.keys(data.picks).length} giorni`);
 }
@@ -149,7 +158,19 @@ async function main() {
   const t0 = Date.now();
   const data = JSON.parse(await readFile(FILE, 'utf8'));
   const status = { at: new Date().toISOString(), done: 0, pending: 0, error: '' };
-  const todo = data.items.filter((i) => i.ai?.v !== AI_V);
+  // Massimo 50 notizie al giorno in Dashboard: l'LLM elabora solo le 50 candidate migliori di ogni giorno (pre-punteggio senza LLM).
+  const { body: ixBody } = await catalogBody('index', 'news-agente-raoul-index');
+  const W = block(ixBody, 'weights');
+  const PER_DAY = W.maxPerDay ?? 50;
+  const byDay = {};
+  for (const n of data.items) (byDay[romeDay(n.date)] ??= []).push(n);
+  const slot = new Set();
+  for (const list of Object.values(byDay)) {
+    const pre = (n) => (n.ai?.v === AI_V && typeof n.index === 'number' ? 1000 + n.index : computeIndex(n, W, true));
+    list.sort((a, b) => pre(b) - pre(a)).slice(0, PER_DAY).forEach((n) => slot.add(n.id));
+  }
+  for (const n of data.items) n.inDash = slot.has(n.id);
+  const todo = data.items.filter((i) => i.inDash && i.ai?.v !== AI_V);
   let model = '';
   if (!KEY) {
     status.error = 'Chiave Gemini assente: aggiungi il secret GEMINI_API_KEY';
@@ -195,7 +216,7 @@ async function main() {
   try { if (KEY && !model) model = await pickModel(); } catch { /* senza modello si ricalcola solo la parte deterministica */ }
   try { await scoreIndex(data, model, status, t0); } catch (e) { console.log(`Raoul Index non calcolato: ${e.message}`); }
   try { await select(data, status); } catch (e) { console.log(`Selezione non riuscita: ${e.message}`); }
-  status.pending = data.items.filter((i) => i.ai?.v !== AI_V).length;
+  status.pending = data.items.filter((i) => i.inDash && i.ai?.v !== AI_V).length;
   if (!status.pending) status.error = '';
   data.enrichment = status;
   await writeFile(FILE, JSON.stringify(data));

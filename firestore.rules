@@ -75,6 +75,9 @@ service cloud.firestore {
     // Fonti di Raoul News AI 24
     match /newsSources/{id} {
       allow read: if canRead();
+      // Il job giornaliero (GitHub Actions, senza credenziali) legge solo le fonti attive per la raccolta:
+      // nomi e URL di feed pubblici. La query deve filtrare collect == true.
+      allow list: if resource.data.collect == true;
       allow delete: if isOwner();
       allow create, update: if canEdit()
         && request.resource.data.cells is list && request.resource.data.cells.size() == 8

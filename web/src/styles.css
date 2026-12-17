@@ -364,3 +364,21 @@ textarea.mono { font: 0.9rem/1.6 var(--font-mono); }
 .search-hero .filters { margin-top: 14px; }
 .user-form { display: grid; grid-template-columns: 1fr 1.4fr 0.8fr auto; gap: 12px; align-items: end; margin-top: 18px; }
 @media (max-width: 640px) { .user-form { grid-template-columns: 1fr; } }
+
+/* Raoul News AI 24 */
+.collect-cell { text-align: center; }
+.collect-cell input { accent-color: var(--primary); width: 17px; height: 17px; cursor: pointer; }
+.sources-table tr.row-active td { background: var(--primary-soft); }
+.source-collect { display: flex; flex-direction: column; gap: 10px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
+.news-filters { margin: 14px 0 4px; }
+.news-search { flex: 1 1 260px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 9px 14px; }
+.news-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); }
+.news-card .card-title { font-size: 1.2rem; }
+.news-card .card-title a { color: inherit; text-decoration: none; }
+.news-card .card-title a:hover { color: var(--primary); }
+.news-body { display: flex; gap: 14px; align-items: flex-start; }
+.news-img { width: 120px; height: 84px; object-fit: cover; border-radius: 12px; flex: none; background: var(--bg); }
+.news-card .card-desc { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; font-size: 0.95rem; }
+.news-source { font-size: 0.9rem; }
+.news-report { margin-top: 20px; color: var(--muted); font-size: 0.9rem; }
+.news-card .card-foot a.btn { text-decoration: none; }

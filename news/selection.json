@@ -1,0 +1,191 @@
+{
+  "note": "Fonti attive per la raccolta automatica (numero di riga della tabella Le fonti). Applicate dall'app all'apertura; poi si modificano dall'interfaccia.",
+  "version": 1,
+  "sources": [
+    {
+      "n": 1,
+      "feeds": [
+        "https://openai.com/news/rss.xml"
+      ]
+    },
+    {
+      "n": 2,
+      "feeds": [
+        "https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_anthropic_news.xml",
+        "https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_anthropic_research.xml",
+        "https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_anthropic_engineering.xml"
+      ]
+    },
+    {
+      "n": 3,
+      "feeds": [
+        "https://deepmind.google/blog/rss.xml",
+        "https://blog.google/technology/ai/rss/",
+        "https://research.google/blog/rss/"
+      ]
+    },
+    {
+      "n": 4,
+      "feeds": [
+        "https://engineering.fb.com/feed/"
+      ],
+      "filterAI": true
+    },
+    {
+      "n": 5,
+      "feeds": [
+        "https://blogs.nvidia.com/feed/"
+      ],
+      "filterAI": true
+    },
+    {
+      "n": 7,
+      "feeds": [
+        "https://www.microsoft.com/en-us/research/feed/"
+      ],
+      "filterAI": true
+    },
+    {
+      "n": 8,
+      "feeds": [
+        "https://huggingface.co/blog/feed.xml"
+      ]
+    },
+    {
+      "n": 14,
+      "feeds": [
+        "https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_mistral.xml"
+      ]
+    },
+    {
+      "n": 9,
+      "feeds": [
+        "https://hai.stanford.edu/rss.xml"
+      ]
+    },
+    {
+      "n": 10,
+      "feeds": [
+        "https://news.mit.edu/topic/mitartificial-intelligence2-rss.xml"
+      ]
+    },
+    {
+      "n": 11,
+      "feeds": [
+        "https://bair.berkeley.edu/blog/feed.xml"
+      ]
+    },
+    {
+      "n": 13,
+      "feeds": [
+        "https://epoch.ai/blog/rss.xml"
+      ]
+    },
+    {
+      "n": 57,
+      "feeds": [
+        "https://www.technologyreview.com/topic/artificial-intelligence/feed/"
+      ]
+    },
+    {
+      "n": 58,
+      "feeds": [
+        "https://arstechnica.com/ai/feed/"
+      ]
+    },
+    {
+      "n": 59,
+      "feeds": [
+        "https://techcrunch.com/category/artificial-intelligence/feed/"
+      ]
+    },
+    {
+      "n": 60,
+      "feeds": [
+        "https://www.theverge.com/rss/ai-artificial-intelligence/index.xml"
+      ]
+    },
+    {
+      "n": 61,
+      "feeds": [
+        "https://www.wired.com/feed/tag/ai/latest/rss"
+      ]
+    },
+    {
+      "n": 52,
+      "feeds": [
+        "https://www.agendadigitale.eu/feed/"
+      ],
+      "filterAI": true
+    },
+    {
+      "n": 53,
+      "feeds": [
+        "https://www.ai4business.it/feed/"
+      ]
+    },
+    {
+      "n": 54,
+      "feeds": [
+        "https://www.wired.it/feed/rss"
+      ],
+      "filterAI": true
+    },
+    {
+      "n": 55,
+      "feeds": [
+        "https://www.ilsole24ore.com/rss/tecnologia.xml"
+      ],
+      "filterAI": true
+    },
+    {
+      "n": 66,
+      "feeds": [
+        "https://restofworld.org/feed/latest/"
+      ],
+      "filterAI": true
+    },
+    {
+      "n": 67,
+      "feeds": [
+        "https://simonwillison.net/atom/everything/"
+      ]
+    },
+    {
+      "n": 68,
+      "feeds": [
+        "https://www.oneusefulthing.org/feed"
+      ]
+    },
+    {
+      "n": 70,
+      "feeds": [
+        "https://importai.substack.com/feed"
+      ]
+    },
+    {
+      "n": 71,
+      "feeds": [
+        "https://www.interconnects.ai/feed"
+      ]
+    },
+    {
+      "n": 72,
+      "feeds": [
+        "https://magazine.sebastianraschka.com/feed"
+      ]
+    },
+    {
+      "n": 73,
+      "feeds": [
+        "https://www.latent.space/feed"
+      ]
+    },
+    {
+      "n": 121,
+      "feeds": [
+        "https://hnrss.org/newest?q=AI&points=100"
+      ]
+    }
+  ]
+}

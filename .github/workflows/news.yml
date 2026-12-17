@@ -1,0 +1,45 @@
+# Raoul News AI 24: raccolta giornaliera delle notizie AI dai feed RSS/Atom delle fonti attive.
+# Gira ogni giorno alle 04:30 UTC = 23:30 a New York (ora solare; 00:30 con l'ora legale), cioè a giornata USA chiusa.
+# Salva news.json sul branch news-data, che l'app legge da raw.githubusercontent.com. Nessun segreto richiesto.
+name: Raccolta notizie
+
+on:
+  schedule:
+    - cron: '30 4 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['news/**', '.github/workflows/news.yml']
+
+concurrency:
+  group: raccolta-notizie
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Archivio precedente
+        run: |
+          mkdir data
+          git fetch --depth=1 origin news-data 2>/dev/null && git show FETCH_HEAD:news.json > data/news.json || echo "Primo giro: archivio vuoto"
+      - name: Raccolta
+        run: node news/collect.mjs data/news.json
+      - name: Pubblica news.json
+        working-directory: data
+        run: |
+          # Un solo commit sul branch news-data (sovrascritto ogni giorno): il repository non cresce.
+          git init -q -b news-data
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add news.json
+          git commit -qm "Notizie del $(date -u +%F)"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" news-data

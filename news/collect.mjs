@@ -1,0 +1,142 @@
+// Raccolta giornaliera di Raoul News AI 24.
+// Legge le fonti attive (Firestore, campo collect == true; in mancanza news/selection.json),
+// scarica i feed RSS/Atom, filtra, deduplica e aggiorna news.json (ultimi 30 giorni).
+// Nessuna dipendenza e nessun segreto: Node >= 20.
+import { readFile, writeFile } from 'node:fs/promises';
+
+const OUT = process.argv[2] || 'news.json';
+const PROJECT = 'prompt-harem';
+const API_KEY = 'AIzaSyCM5AV8YP_No7799gFdV1uDxZZNtjbvVR0'; // chiave web pubblica (vedi web/.env.production)
+const KEEP_DAYS = 30;
+const MAX_ITEMS = 2000;
+const PER_FEED = 25;
+const UA = 'Mozilla/5.0 (compatible; PromptHaremNews/1.0; +https://prompt-harem.web.app)';
+const AI_RE = /\b(ai|a\.i\.|ia|intelligenza artificiale|artificial intelligence|llm|llms|gpt|chatgpt|openai|anthropic|claude|gemini|deepmind|copilot|machine learning|deep learning|neural|genai|generative|generativa|agent|agenti|agentic|transformer|mistral|llama|nvidia|chatbot|modello linguistico|language model|diffusion|robot|robotica)\b/i;
+
+const here = (p) => new URL(p, import.meta.url);
+
+/* ---------- fonti ---------- */
+async function sourcesFromFirestore() {
+  const url = `https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(default)/documents:runQuery?key=${API_KEY}`;
+  const body = { structuredQuery: { from: [{ collectionId: 'newsSources' }], where: { fieldFilter: { field: { fieldPath: 'collect' }, op: 'EQUAL', value: { booleanValue: true } } } } };
+  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  if (!r.ok) throw new Error(`Firestore HTTP ${r.status}`);
+  const rows = (await r.json()).filter((x) => x.document);
+  const val = (v) => v?.stringValue ?? v?.booleanValue ?? (v?.arrayValue ? (v.arrayValue.values || []).map(val) : v?.integerValue ?? v?.doubleValue);
+  return rows.map(({ document: d }) => {
+    const f = d.fields || {};
+    const cells = val(f.cells) || [];
+    return { id: d.name.split('/').pop(), n: Number(cells[0]) || 0, category: cells[1] || '', name: cells[2] || '', market: cells[5] || '', feeds: val(f.feeds) || [], filterAI: Boolean(val(f.filterAI)) };
+  }).filter((s) => s.feeds.length);
+}
+
+async function sourcesFromRepo() {
+  const sel = JSON.parse(await readFile(here('./selection.json'), 'utf8'));
+  const ts = await readFile(here('../web/src/news-sources.ts'), 'utf8');
+  const rows = JSON.parse(ts.slice(ts.indexOf('= [', ts.indexOf('export const SOURCES:')) + 2).replace(/;\s*$/, ''));
+  return sel.sources.map((s) => { const c = rows[s.n - 1] || []; return { id: `s${String(s.n).padStart(4, '0')}`, n: s.n, category: c[1] || '', name: c[2] || '', market: c[5] || '', feeds: s.feeds, filterAI: Boolean(s.filterAI) }; });
+}
+
+/* ---------- parser RSS/Atom minimale ---------- */
+const ENT = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', hellip: '…', mdash: '—', ndash: '–', rsquo: '’', lsquo: '‘', rdquo: '”', ldquo: '“', egrave: 'è', eacute: 'é', agrave: 'à', ograve: 'ò', ugrave: 'ù', igrave: 'ì' };
+const decode = (s) => s.replace(/&(#x?[0-9a-f]+|\w+);/gi, (m, e) => e[0] === '#' ? String.fromCodePoint(e[1].toLowerCase() === 'x' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10)) : (ENT[e.toLowerCase()] ?? m));
+const unCdata = (s) => s.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1');
+const text = (s) => decode(unCdata(s || '').replace(/<!\[CDATA\[|\]\]>/g, '')).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+function tag(xml, names) {
+  for (const n of names) {
+    const m = xml.match(new RegExp(`<${n}(?:\\s[^>]*)?>([\\s\\S]*?)</${n}>`, 'i'));
+    if (m) return m[1];
+  }
+  return '';
+}
+function attr(xml, el, a, filter) {
+  const re = new RegExp(`<${el}\\b([^>]*)/?>`, 'gi');
+  for (const m of xml.matchAll(re)) {
+    if (filter && !filter(m[1])) continue;
+    const v = m[1].match(new RegExp(`\\b${a}\\s*=\\s*["']([^"']+)["']`, 'i'));
+    if (v) return decode(v[1]);
+  }
+  return '';
+}
+function image(x, html) {
+  return attr(x, 'media:thumbnail', 'url') || attr(x, 'media:content', 'url', (a) => !/medium=["'](video|audio)/i.test(a))
+    || attr(x, 'enclosure', 'url', (a) => /type=["']image/i.test(a)) || (decode(unCdata(html)).match(/<img[^>]+src=["']([^"']+)["']/i)?.[1] ?? '');
+}
+export function parseFeed(xml) {
+  const atom = /<feed[\s>]/i.test(xml) && !/<rss[\s>]/i.test(xml);
+  const blocks = [...xml.matchAll(atom ? /<entry[\s>][\s\S]*?<\/entry>/gi : /<item[\s>][\s\S]*?<\/item>/gi)].map((m) => m[0]);
+  return blocks.map((x) => {
+    const title = text(tag(x, ['title']));
+    let link = atom ? (attr(x, 'link', 'href', (a) => !/rel=["'](?!alternate)/i.test(a)) || attr(x, 'link', 'href')) : text(tag(x, ['link'])) || attr(x, 'link', 'href');
+    if (!link) { const g = text(tag(x, ['guid'])); if (/^https?:/.test(g)) link = g; }
+    const raw = tag(x, ['description', 'summary', 'content:encoded', 'content']);
+    const date = text(tag(x, ['pubDate', 'published', 'updated', 'dc:date']));
+    return { title, link: link.trim(), excerpt: text(raw), image: image(x, raw), date };
+  }).filter((i) => i.title && /^https?:\/\//.test(i.link));
+}
+
+/* ---------- utilità ---------- */
+function normUrl(u) {
+  try {
+    const x = new URL(u);
+    for (const k of [...x.searchParams.keys()]) if (/^(utm_|fbclid|gclid|ref$|source$|mc_)/i.test(k)) x.searchParams.delete(k);
+    x.hash = '';
+    return (x.host.replace(/^www\./, '') + x.pathname.replace(/\/$/, '') + (x.search || '')).toLowerCase();
+  } catch { return u; }
+}
+const normTitle = (t) => t.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, ' ').trim();
+const hash = (s) => { let h = 2166136261; for (const c of s) { h ^= c.codePointAt(0); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); };
+const cut = (s, n) => (s.length > n ? s.slice(0, s.lastIndexOf(' ', n) > n * 0.6 ? s.lastIndexOf(' ', n) : n) + '…' : s);
+
+async function get(url) {
+  const ctl = AbortSignal.timeout(20000);
+  const r = await fetch(url, { headers: { 'User-Agent': UA, Accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.8' }, signal: ctl, redirect: 'follow' });
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  return r.text();
+}
+
+/* ---------- main ---------- */
+async function main() {
+  let sources, origin = 'firestore';
+  try { sources = await sourcesFromFirestore(); } catch (e) { console.log(`Fonti da Firestore non leggibili (${e.message}).`); }
+  if (!sources?.length) { sources = await sourcesFromRepo(); origin = 'selection.json'; }
+  console.log(`Fonti attive: ${sources.length} (da ${origin})`);
+
+  let prev = { items: [] };
+  try { prev = JSON.parse(await readFile(OUT, 'utf8')); } catch { /* primo giro */ }
+  const now = Date.now();
+  const since = now - KEEP_DAYS * 864e5;
+  const seen = new Map(prev.items.map((i) => [normUrl(i.url), i]));
+  const titles = new Set(prev.items.map((i) => normTitle(i.title)));
+  const report = [];
+  let added = 0;
+
+  const jobs = sources.flatMap((s) => s.feeds.map((f) => ({ s, f })));
+  const results = await Promise.allSettled(jobs.map(async ({ s, f }) => ({ s, f, items: parseFeed(await get(f)) })));
+  results.forEach((r, k) => {
+    const { s, f } = jobs[k];
+    if (r.status === 'rejected') { report.push({ source: s.name, feed: f, ok: false, error: String(r.reason?.message || r.reason) }); return; }
+    let n = 0;
+    const sorted = r.value.items.map((it) => ({ it, t: Date.parse(it.date) || 0 })).sort((a, b) => b.t - a.t).map((x) => x.it);
+    for (const it of sorted.slice(0, PER_FEED)) {
+      const t = Date.parse(it.date);
+      const ts = Number.isFinite(t) ? Math.min(t, now) : now;
+      if (ts < since) continue;
+      if (s.filterAI && !AI_RE.test(`${it.title} ${it.excerpt.slice(0, 400)}`)) continue;
+      const key = normUrl(it.link);
+      const nt = normTitle(it.title);
+      if (seen.has(key) || titles.has(nt)) continue;
+      const item = { id: hash(key), title: cut(it.title, 220), url: it.link, source: s.name, sourceId: s.id, category: s.category, market: s.market, date: new Date(ts).toISOString(), excerpt: cut(it.excerpt, 320), image: /^https:\/\//.test(it.image) ? it.image : '', collectedAt: new Date(now).toISOString() };
+      seen.set(key, item); titles.add(nt); n++; added++;
+    }
+    report.push({ source: s.name, feed: f, ok: true, found: r.value.items.length, added: n });
+  });
+
+  const items = [...seen.values()].filter((i) => Date.parse(i.date) >= since).sort((a, b) => b.date.localeCompare(a.date)).slice(0, MAX_ITEMS);
+  const out = { updatedAt: new Date(now).toISOString(), origin, sources: sources.length, added, items, report };
+  await writeFile(OUT, JSON.stringify(out, null, 1));
+  for (const r of report) console.log(`${r.ok ? '✓' : '✗'} ${r.source} — ${r.feed} ${r.ok ? `(${r.found} letti, ${r.added} nuovi)` : r.error}`);
+  console.log(`Nuove notizie: ${added}. Totale in archivio: ${items.length}.`);
+}
+
+if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split('/').pop())) main().catch((e) => { console.error(e); process.exit(1); });

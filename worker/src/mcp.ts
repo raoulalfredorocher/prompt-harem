@@ -12,7 +12,7 @@ interface RpcRequest {
   params?: Record<string, unknown>;
 }
 
-const PROCEDURE = `Catalogo personale di prompt (Prompt Harem). Quando l'utente chiede di usare un elemento del catalogo (prompt template, prompt di sistema, skill, capability o agente), segui SEMPRE questa procedura, senza saltare passi. Riconosci come richiesta di template anche queste forme, con o senza maiuscole e spazi: "/prompt-harem: <nome>", "/prompt-harem <nome>", "/ph <nome>", "@prompt-harem <nome>", "Prompt Harem: <nome>", "usa il template <nome>". Il <nome> può essere parziale o un sinonimo (es. "pii", "powerpoint", "verbale"): passalo così com'è a prepare_prompt.
+const PROCEDURE = `Catalogo personale di prompt (Prompt Harem). Quando l'utente chiede di usare un elemento del catalogo (prompt template, prompt di sistema, skill, tool o agente), segui SEMPRE questa procedura, senza saltare passi. Riconosci come richiesta di template anche queste forme, con o senza maiuscole e spazi: "/prompt-harem: <nome>", "/prompt-harem <nome>", "/ph <nome>", "@prompt-harem <nome>", "Prompt Harem: <nome>", "usa il template <nome>". Il <nome> può essere parziale o un sinonimo (es. "pii", "powerpoint", "verbale"): passalo così com'è a prepare_prompt.
 1. Chiama prepare_prompt con quanto indicato dall'utente. Se ci sono più candidati, elencali e fai scegliere.
 2. Mostra le variabili in un elenco (nome, a cosa serve, valore di default). Chiedi in un unico messaggio SOLO i valori obbligatori mancanti; per le altre indica che verrà usato il default salvo diversa indicazione. Usa i valori già presenti nel messaggio dell'utente o nei file allegati.
 3. Chiama get_prompt con i valori raccolti e mostra il prompt compilato PER INTERO in un unico blocco di codice. Chiedi: "Vuoi modificarlo o lo eseguo?".
@@ -24,7 +24,7 @@ const TOOLS = [
     name: 'search_prompts',
     title: 'Cerca nel catalogo',
     description:
-      'Cerca prompt, skill e capability nel catalogo Prompt Harem descrivendo il compito da svolgere. Restituisce i template più pertinenti con id, nome, variabili e allegati. Se non trovi nulla, usa list_catalog o prompts/list e scegli tu.',
+      'Cerca prompt, skill e tool nel catalogo Prompt Harem descrivendo il compito da svolgere. Restituisce i template più pertinenti con id, nome, variabili e allegati. Se non trovi nulla, usa list_catalog o prompts/list e scegli tu.',
     inputSchema: {
       type: 'object',
       properties: {

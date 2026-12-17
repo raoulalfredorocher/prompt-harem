@@ -3,7 +3,7 @@ import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebas
 import { auth, googleProvider, isConfigured } from './firebase';
 import { saveAsNewVersion, type VersionSnapshot } from './store';
 import { HistoryModal } from './components/HistoryModal';
-import { setType } from './store';
+import { setType, setTitle } from './store';
 import { subscribePrompts, savePrompt, deletePrompt, toggleFavorite, bumpUsage, importPrompts, newId } from './store';
 import { embedDocument, embedQuery, semanticEnabled } from './api';
 import {
@@ -194,6 +194,13 @@ export default function App() {
         setLoaded(true);
         // Riclassificazione una tantum dei template creati prima dei nuovi tipi.
         // Regola: prompt di sistema → system, con allegati → skill, tutto il resto → prompt.
+        // "Capability" è diventato "Tool": aggiorna una volta i titoli che iniziano con "Capability:".
+        if (role === 'admin' && data.length > 0 && !localStorage.getItem('ph-tools-v1')) {
+          localStorage.setItem('ph-tools-v1', '1');
+          for (const p of data) {
+            if (/^capability\s*:/i.test(p.title)) setTitle(p.id, p.title.replace(/^capability\s*:/i, 'Tool:')).catch(() => undefined);
+          }
+        }
         if (role === 'admin' && !localStorage.getItem('ph-types-v3')) {
           localStorage.setItem('ph-types-v3', '1');
           for (const p of data) {
@@ -413,7 +420,7 @@ export default function App() {
     return (
       <div className="center-screen login">
         <Logo size={64} />
-        <p className="lead">Il tuo catalogo di prompt, skill e capability, pronti da riusare.</p>
+        <p className="lead">Il tuo catalogo di prompt, skill e tool, pronti da riusare.</p>
         <button className="btn btn-primary btn-lg" onClick={() => signInWithPopup(auth, googleProvider).catch((e) => notify(e.message))}>
           Accedi con Google
         </button>

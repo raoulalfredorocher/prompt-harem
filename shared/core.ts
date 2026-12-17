@@ -43,7 +43,7 @@ export const TYPES: { value: PromptType; label: string }[] = [
   { value: 'prompt', label: 'Prompt Template' },
   { value: 'system', label: 'Prompt di sistema' },
   { value: 'skill', label: 'Skills' },
-  { value: 'capability', label: 'Capabilities' },
+  { value: 'capability', label: 'Tools' },
   { value: 'agent', label: 'Agents' }
 ];
 export const EMBEDDING_MODEL = 'gemini-embedding-001';
@@ -278,7 +278,7 @@ export function normalizeType(raw: string): PromptType {
   if ((TYPE_VALUES as string[]).includes(t)) return t as PromptType;
   if (/^(system|sistema|prompt di sistema|system prompt)/.test(t)) return 'system';
   if (/^skill/.test(t)) return 'skill';
-  if (/^capabilit/.test(t)) return 'capability';
+  if (/^(capabilit|tool)/.test(t)) return 'capability';
   if (/^agent/.test(t)) return 'agent';
   return 'prompt';
 }

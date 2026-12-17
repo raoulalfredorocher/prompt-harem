@@ -76,3 +76,7 @@ export async function listVersions(id: string): Promise<VersionSnapshot[]> {
 export async function setType(id: string, type: PromptTemplate['type']): Promise<void> {
   await updateDoc(doc(col, id), { type });
 }
+
+export async function setTitle(id: string, title: string): Promise<void> {
+  await updateDoc(doc(col, id), { title });
+}

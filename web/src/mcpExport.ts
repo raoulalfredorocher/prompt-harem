@@ -1,5 +1,5 @@
 // Copia del catalogo per il connettore Claude (exports/{eid}/items), letta dal Worker senza credenziali.
-import { collection, doc, getDoc, getDocs, setDoc, writeBatch } from 'firebase/firestore';
+import { collection, doc, getDocFromServer, getDocsFromServer, setDoc, writeBatch } from 'firebase/firestore';
 import { db } from './firebase';
 import type { PromptTemplate } from '../../shared/core';
 
@@ -24,7 +24,8 @@ function stable(v: unknown): string {
 }
 
 export async function getExportId(): Promise<string> {
-  const snap = await getDoc(cfg);
+  // Sempre dal server: una lettura dalla cache offline potrebbe far credere che l'id non esista e rigenerarlo.
+  const snap = await getDocFromServer(cfg);
   const id = snap.data()?.exportId;
   if (typeof id === 'string' && id.length >= 32) return id;
   const fresh = randomId();
@@ -41,14 +42,12 @@ async function commitInChunks(ops: ((b: ReturnType<typeof writeBatch>) => void)[
 }
 
 /** Allinea l'export al catalogo; `known` memorizza l'ultimo stato scritto (id → JSON). */
-export async function syncExport(eid: string, items: PromptTemplate[], known: Map<string, string> | null): Promise<Map<string, string>> {
+export async function syncExport(eid: string, items: PromptTemplate[]): Promise<number> {
+  // Confronto sempre con lo stato reale dell'export sul server: nessuna cache locale che possa restare indietro.
   const itemsCol = collection(db, 'exports', eid, 'items');
-  let prev = known;
-  if (!prev) {
-    prev = new Map();
-    const existing = await getDocs(itemsCol);
-    existing.forEach((d) => prev!.set(d.id, stable(d.data())));
-  }
+  const prev = new Map<string, string>();
+  const existing = await getDocsFromServer(itemsCol);
+  existing.forEach((d) => prev.set(d.id, stable(d.data())));
   const next = new Map<string, string>();
   const ops: ((b: ReturnType<typeof writeBatch>) => void)[] = [];
   for (const p of items) {
@@ -58,16 +57,17 @@ export async function syncExport(eid: string, items: PromptTemplate[], known: Ma
     if (prev.get(p.id) !== json) ops.push((b) => b.set(doc(itemsCol, p.id), data));
   }
   for (const id of prev.keys()) if (!next.has(id)) ops.push((b) => b.delete(doc(itemsCol, id)));
-  if (ops.length || !known) ops.push((b) => b.set(doc(db, 'exports', eid), { updatedAt: Date.now(), count: items.length }));
+  const changed = ops.length;
+  ops.push((b) => b.set(doc(db, 'exports', eid), { updatedAt: Date.now(), count: items.length }));
   await commitInChunks(ops);
-  return next;
+  return changed;
 }
 
 /** Nuovo id: il vecchio link smette di funzionare. */
 export async function rotateExport(oldId: string): Promise<string> {
   const fresh = randomId();
   await setDoc(cfg, { exportId: fresh });
-  const old = await getDocs(collection(db, 'exports', oldId, 'items'));
+  const old = await getDocsFromServer(collection(db, 'exports', oldId, 'items'));
   await commitInChunks([...old.docs.map((d) => (b: ReturnType<typeof writeBatch>) => b.delete(d.ref)), (b) => b.delete(doc(db, 'exports', oldId))]);
   return fresh;
 }

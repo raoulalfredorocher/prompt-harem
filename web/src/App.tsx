@@ -59,7 +59,7 @@ export default function App() {
   const [jsonOpen, setJsonOpen] = useState(false);
   const [connectorOpen, setConnectorOpen] = useState(false);
   const [exportId, setExportId] = useState<string | null>(null);
-  const exportState = useRef<Map<string, string> | null>(null);
+  const [syncTick, setSyncTick] = useState(0);
   const [jsonText, setJsonText] = useState('');
   const [jsonError, setJsonError] = useState('');
   const [jsonBusy, setJsonBusy] = useState(false);
@@ -88,16 +88,44 @@ export default function App() {
   // Connettore Claude: mantiene allineata la copia del catalogo letta dal server MCP.
   useEffect(() => {
     if (!user || demo) return;
-    getExportId().then(setExportId).catch(() => undefined);
-  }, [user, demo]);
+    let stop = false;
+    (async () => {
+      for (let attempt = 0; !stop; attempt++) {
+        try {
+          setExportId(await getExportId());
+          return;
+        } catch (e) {
+          if (attempt === 4) notify(`Connettore Claude: impossibile leggere la configurazione (${e instanceof Error ? e.message : e}). Riprovo.`);
+          await new Promise((r) => setTimeout(r, Math.min(30000, 2000 * (attempt + 1))));
+        }
+      }
+    })();
+    return () => { stop = true; };
+  }, [user, demo, notify]);
 
   useEffect(() => {
     if (!exportId || !loaded) return;
-    const t = setTimeout(() => {
-      syncExport(exportId, items, exportState.current).then((m) => { exportState.current = m; }).catch(() => undefined);
+    let cancelled = false;
+    const t = setTimeout(async () => {
+      for (let attempt = 0; attempt < 3 && !cancelled; attempt++) {
+        try {
+          await syncExport(exportId, items);
+          return;
+        } catch (e) {
+          if (attempt === 2) notify(`Connettore Claude non aggiornato: ${e instanceof Error ? e.message : e}`);
+          else await new Promise((r) => setTimeout(r, 3000));
+        }
+      }
     }, 1500);
-    return () => clearTimeout(t);
-  }, [exportId, items, loaded]);
+    return () => { cancelled = true; clearTimeout(t); };
+  }, [exportId, items, loaded, syncTick, notify]);
+
+  // Riallinea anche quando l'app torna in primo piano (es. dopo un import da un altro dispositivo).
+  useEffect(() => {
+    const onVis = () => document.visibilityState === 'visible' && setSyncTick((n) => n + 1);
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
+  }, []);
 
   useEffect(() => {
     if (!user || demo) return;
@@ -510,7 +538,7 @@ export default function App() {
         <ConnectorModal
           exportId={exportId}
           onClose={() => setConnectorOpen(false)}
-          onRotated={(id) => { exportState.current = null; setExportId(id); }}
+          onRotated={(id) => setExportId(id)}
           notify={notify}
         />
       )}

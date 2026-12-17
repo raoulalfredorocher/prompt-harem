@@ -1,0 +1,161 @@
+import { collection, doc, getDoc, onSnapshot, setDoc, writeBatch, type Unsubscribe } from 'firebase/firestore';
+import { db } from './firebase';
+import { renderPrompt, type PromptTemplate } from '../../shared/core';
+import CATALOG from '../../seed/news-catalog.json';
+import type { NewsItem } from './newsStore';
+
+export const NEWS_CATEGORIES = ['Modelli', 'Governo e Sicurezza', 'Business', 'Nuove capabilities', 'Claude', 'GPT', 'Cina'] as const;
+export const SENTIMENTS = ['Fattuale', 'Hype', 'Critico', 'Allarmistico'] as const;
+
+export interface NewsAi {
+  titleIt: string; summary: string; categories: string[]; sentiment: string; tldr: string[];
+  entities: { name: string; type: string }[]; model?: string; at?: number;
+}
+
+/* ---------- Gemini (chiave dell'admin, già in config/gemini) ---------- */
+let keyP: Promise<string> | undefined;
+const getKey = () => (keyP ??= getDoc(doc(db, 'config', 'gemini')).then((s) => String(s.data()?.apiKey ?? '')).catch(() => ''));
+const BASE = 'https://generativelanguage.googleapis.com/v1beta';
+
+/** Sceglie il modello Flash-Lite più recente disponibile (poi Flash): gli id cambiano spesso, quindi niente nomi fissi. */
+let modelP: Promise<string> | undefined;
+export const pickModel = () => (modelP ??= (async () => {
+  const cached = JSON.parse(localStorage.getItem('ph-gemini-model') || 'null') as { m: string; t: number } | null;
+  if (cached && Date.now() - cached.t < 864e5) return cached.m;
+  const key = await getKey();
+  if (!key) throw new Error('Chiave Gemini non configurata');
+  const r = await fetch(`${BASE}/models?pageSize=200`, { headers: { 'x-goog-api-key': key } });
+  if (!r.ok) throw new Error(`Elenco modelli non riuscito (${r.status})`);
+  const all = ((await r.json()).models as { name: string; supportedGenerationMethods?: string[] }[])
+    .filter((m) => m.supportedGenerationMethods?.includes('generateContent') && !/preview|exp|tts|image|audio|live|thinking|robotics|computer|native/i.test(m.name))
+    .map((m) => m.name.replace(/^models\//, ''));
+  const ver = (n: string) => Number(n.match(/gemini-(\d+(?:\.\d+)?)/)?.[1] ?? 0);
+  const best = (re: RegExp) => all.filter((n) => re.test(n) && !/latest/.test(n)).sort((a, b) => ver(b) - ver(a) || a.length - b.length)[0];
+  const m = best(/^gemini-[\d.]+-flash-lite/) || best(/^gemini-[\d.]+-flash/) || 'gemini-flash-lite-latest';
+  localStorage.setItem('ph-gemini-model', JSON.stringify({ m, t: Date.now() }));
+  return m;
+})().catch((e) => { modelP = undefined; throw e; }));
+
+export class RateLimited extends Error {}
+
+async function generate(prompt: string, json: boolean): Promise<string> {
+  const key = await getKey();
+  if (!key) throw new Error('Chiave Gemini non configurata');
+  const model = await pickModel();
+  const r = await fetch(`${BASE}/models/${model}:generateContent`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+    body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0.2, ...(json ? { responseMimeType: 'application/json' } : {}) } })
+  });
+  if (r.status === 429) throw new RateLimited('Limite di Gemini raggiunto');
+  if (!r.ok) throw new Error(`Gemini ${r.status}`);
+  const d = await r.json();
+  return (d.candidates?.[0]?.content?.parts ?? []).map((p: { text?: string }) => p.text ?? '').join('').trim();
+}
+
+/* ---------- prompt dal catalogo (modificabili da Raoul), con la versione di seed come riserva ---------- */
+const seedById = new Map(CATALOG.items.map((t) => [t.id, t]));
+function template(items: PromptTemplate[], id: string): Pick<PromptTemplate, 'body' | 'variables'> {
+  const t = items.find((p) => p.id === id);
+  if (t?.body) return t;
+  const s = seedById.get(id)!;
+  return { body: s.body, variables: s.variables.map((v) => ({ ...v })) };
+}
+const FALLBACK_TR = `<rules>
+- Traduci il significato e l'intento, non le singole parole: il risultato deve sembrare scritto in origine da un madrelingua.
+- Mantieni intatti URL, codice, numeri e nomi propri.
+- Non aggiungere, omettere o spiegare contenuti.
+</rules>`;
+/** Regole di traduzione riusate dal template "Traduttore Linguistico" del catalogo. */
+function translationRules(items: PromptTemplate[]): string {
+  const t = items.find((p) => /traduttore/i.test(p.title));
+  if (!t) return FALLBACK_TR;
+  const pick = (tag: string) => t.body.match(new RegExp(`<${tag}>[\\s\\S]*?</${tag}>`))?.[0] ?? '';
+  const out = [pick('rules'), pick('style_constraints')].filter(Boolean).join('\n\n').replace(/\{\{[^}]+\}\}/g, 'la lingua originale');
+  return out || FALLBACK_TR;
+}
+
+const cats = new Set<string>(NEWS_CATEGORIES);
+function clean(x: Partial<NewsAi>, model: string): NewsAi {
+  const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+  return {
+    titleIt: str(x.titleIt).slice(0, 300), summary: str(x.summary).slice(0, 1200),
+    categories: (Array.isArray(x.categories) ? x.categories : []).map(str).filter((c) => cats.has(c)).slice(0, 3),
+    sentiment: (SENTIMENTS as readonly string[]).includes(str(x.sentiment)) ? str(x.sentiment) : 'Fattuale',
+    tldr: (Array.isArray(x.tldr) ? x.tldr : []).map(str).filter(Boolean).slice(0, 3),
+    entities: (Array.isArray(x.entities) ? x.entities : []).map((e) => ({ name: str(e?.name).slice(0, 60), type: str(e?.type) || 'Topic' })).filter((e) => e.name).slice(0, 6),
+    model, at: Date.now()
+  };
+}
+
+/** Arricchisce un lotto (max ~15) con la capability del catalogo e salva in newsAi/{id}. */
+export async function enrichBatch(batch: NewsItem[], items: PromptTemplate[]): Promise<number> {
+  const input = batch.map((n) => ({ id: n.id, title: n.title, excerpt: n.excerpt.slice(0, 600), source: n.source, lang: n.lang ?? '' }));
+  const { text } = renderPrompt(template(items, 'news-capability-arricchimento'), { regole_traduzione: translationRules(items), notizie: JSON.stringify(input, null, 1) });
+  const raw = await generate(text, true);
+  const arr = JSON.parse(raw.replace(/^```(?:json)?|```$/g, '')) as (Partial<NewsAi> & { id?: string })[];
+  const model = await pickModel();
+  const b = writeBatch(db);
+  let n = 0;
+  arr.forEach((x, k) => {
+    const id = batch.find((i) => i.id === x.id)?.id ?? batch[k]?.id;
+    if (!id) return;
+    const v = clean(x, model);
+    if (!v.titleIt) return;
+    b.set(doc(db, 'newsAi', id), v); n++;
+  });
+  await b.commit();
+  return n;
+}
+
+export function subscribeAi(cb: (m: Map<string, NewsAi>) => void, onErr: (e: Error) => void): Unsubscribe {
+  return onSnapshot(collection(db, 'newsAi'), (s) => cb(new Map(s.docs.map((d) => [d.id, d.data() as NewsAi]))), onErr);
+}
+
+/* ---------- Azione: messaggio WhatsApp ed email ---------- */
+export async function writeMessage(kind: 'whatsapp' | 'email', n: NewsItem, ai: NewsAi | undefined, items: PromptTemplate[]): Promise<string> {
+  const id = kind === 'whatsapp' ? 'news-template-whatsapp' : 'news-template-email';
+  const { text } = renderPrompt(template(items, id), {
+    titolo: ai?.titleIt || n.title, riassunto: ai?.summary || n.excerpt, punti_chiave: (ai?.tldr ?? []).join('; '), fonte: n.source, link: n.url
+  });
+  return generate(text, false);
+}
+
+/* ---------- La tua opinione ---------- */
+export const OPINION_MIN = 150;
+export async function loadOpinion(id: string): Promise<{ text: string; updatedAt: number } | null> {
+  const s = await getDoc(doc(db, 'newsOpinions', id));
+  return s.exists() ? (s.data() as { text: string; updatedAt: number }) : null;
+}
+export const saveOpinion = (id: string, text: string) => setDoc(doc(db, 'newsOpinions', id), { text, updatedAt: Date.now() });
+
+/* ---------- Raoul Index (formula provvisoria: i criteri definitivi si decideranno con Raoul) ---------- */
+export function raoulIndex(n: NewsItem, ai?: NewsAi): number {
+  let v = 45;
+  if (/lab|istitut/i.test(n.category)) v += 15; else if (/testate|newsletter|blog/i.test(n.category)) v += 8;
+  v += Math.min(20, ((n.coverage ?? 1) - 1) * 7);
+  if (ai) v += ({ Fattuale: 12, Critico: 6, Hype: -12, Allarmistico: -15 } as Record<string, number>)[ai.sentiment] ?? 0;
+  if (ai?.categories.some((c) => c === 'Modelli' || c === 'Nuove capabilities')) v += 5;
+  const age = (Date.now() - Date.parse(n.date)) / 864e5;
+  v -= Math.min(10, Math.floor(age / 3));
+  return Math.max(1, Math.min(100, Math.round(v)));
+}
+export const indexColor = (v: number) => `hsl(${Math.round((v - 1) * 1.2)}, 62%, 42%)`;
+
+/* ---------- Agente, capability e template di Raoul News AI 24 nel catalogo (creati dall'app, solo admin) ---------- */
+export async function seedNewsCatalog(existing: PromptTemplate[], save: (p: PromptTemplate) => Promise<void>, saveVersion: (prev: PromptTemplate, next: PromptTemplate, note: string) => Promise<void>): Promise<number> {
+  const flag = doc(db, 'config', 'news');
+  const v = Number((await getDoc(flag)).data()?.catalogVersion) || 0;
+  if (v >= CATALOG.version) return 0;
+  const { normalizeTemplate } = await import('../../shared/core');
+  let n = 0;
+  for (const s of CATALOG.items) {
+    const now = Date.now();
+    const next = normalizeTemplate(s.id, { ...s, favorite: false, usageCount: 0, createdAt: now, updatedAt: now });
+    const prev = existing.find((p) => p.id === s.id);
+    if (!prev) { await save(next); n++; }
+    else if (v > 0 && prev.body !== next.body) { await saveVersion(prev, { ...next, createdAt: prev.createdAt, usageCount: prev.usageCount, favorite: prev.favorite }, `Aggiornamento automatico v${CATALOG.version}`); n++; }
+  }
+  await setDoc(flag, { catalogVersion: CATALOG.version }, { merge: true });
+  return n;
+}

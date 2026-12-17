@@ -70,8 +70,9 @@ export function parseFeed(xml) {
     let link = atom ? (attr(x, 'link', 'href', (a) => !/rel=["'](?!alternate)/i.test(a)) || attr(x, 'link', 'href')) : text(tag(x, ['link'])) || attr(x, 'link', 'href');
     if (!link) { const g = text(tag(x, ['guid'])); if (/^https?:/.test(g)) link = g; }
     const raw = tag(x, ['description', 'summary', 'content:encoded', 'content']);
+    const full = text(tag(x, ['content:encoded', 'content'])) || text(raw);
     const date = text(tag(x, ['pubDate', 'published', 'updated', 'dc:date']));
-    return { title, link: link.trim(), excerpt: text(raw), image: image(x, raw), date };
+    return { title, link: link.trim(), excerpt: text(raw), image: image(x, raw), date, words: full.split(' ').length };
   }).filter((i) => i.title && /^https?:\/\//.test(i.link));
 }
 
@@ -116,6 +117,40 @@ export function parseTelegram(html) {
     out.push({ title: lines[0], link: `https://t.me/${post}`, excerpt: lines.slice(1).join(' '), image: b.match(/background-image:url\('([^']+)'\)/)?.[1] ?? '', date: b.match(/<time[^>]*datetime="([^"]+)"/)?.[1] ?? '' });
   }
   return out;
+}
+
+/* ---------- lingua, tempo di lettura, copertura (deterministici, senza LLM) ---------- */
+const STOP = new Set('the a an and or of to in on for with by from at as is are was were be been it its this that these those how why what who new into over after about your our you we they their his her not but can will just than more most il lo la i gli le un una uno di da del della dei degli delle al alla ai agli alle nel nella nei negli nelle con per tra fra su sul sulla che e ed o non come perché più anche sono è sta era ha hanno'.split(' '));
+export function detectLang(t) {
+  if (/[\u4e00-\u9fff]/.test(t)) return 'zh';
+  const w = ` ${t.toLowerCase()} `;
+  const it = (w.match(/ (il|della|delle|che|per|una|degli|sono|nella|anche|questo) /g) || []).length;
+  const en = (w.match(/ (the|and|of|with|that|this|for|from|are|is) /g) || []).length;
+  return it > en ? 'it' : 'en';
+}
+const tokens = (t) => new Set(normTitle(t).split(' ').filter((w) => w.length > 2 && !STOP.has(w)));
+/** Raggruppa gli articoli sullo stesso evento (titoli simili entro 72 ore) e conta le fonti diverse entro 24 ore. */
+export function cluster(items) {
+  const tk = items.map((i) => tokens(i.title));
+  const ts = items.map((i) => Date.parse(i.date));
+  const parent = items.map((_, k) => k);
+  const find = (k) => (parent[k] === k ? k : (parent[k] = find(parent[k])));
+  for (let a = 0; a < items.length; a++) for (let b = a + 1; b < items.length; b++) {
+    if (Math.abs(ts[a] - ts[b]) > 72 * 3600e3 || items[a].source === items[b].source) continue;
+    let inter = 0; for (const w of tk[a]) if (tk[b].has(w)) inter++;
+    const jac = inter / (tk[a].size + tk[b].size - inter || 1);
+    if (jac >= 0.5 || (inter >= 3 && jac >= 0.3)) parent[find(a)] = find(b);
+  }
+  const groups = new Map();
+  items.forEach((_, k) => { const r = find(k); if (!groups.has(r)) groups.set(r, []); groups.get(r).push(k); });
+  for (const g of groups.values()) {
+    const cid = g.length > 1 ? items[g[0]].id : '';
+    for (const k of g) {
+      items[k].cluster = cid;
+      items[k].coverage = new Set(g.filter((j) => Math.abs(ts[j] - ts[k]) <= 24 * 3600e3).map((j) => items[j].source)).size;
+    }
+  }
+  return items;
 }
 
 /* ---------- utilità ---------- */
@@ -169,7 +204,7 @@ async function main() {
       const key = normUrl(it.link);
       const nt = normTitle(it.title);
       if (seen.has(key) || titles.has(nt)) continue;
-      const item = { id: hash(key), title: cut(it.title, 220), url: it.link, source: s.name, sourceId: s.id, category: s.category, market: s.market, date: new Date(ts).toISOString(), excerpt: cut(it.excerpt, 320), image: /^https:\/\//.test(it.image) ? it.image : '', collectedAt: new Date(now).toISOString() };
+      const item = { id: hash(key), title: cut(it.title, 220), url: it.link, source: s.name, sourceId: s.id, category: s.category, market: s.market, date: new Date(ts).toISOString(), excerpt: cut(it.excerpt, 320), image: /^https:\/\//.test(it.image) ? it.image : '', lang: detectLang(`${it.title} ${it.excerpt}`), readMin: it.words >= 150 ? Math.max(1, Math.round(it.words / 220)) : null, collectedAt: new Date(now).toISOString() };
       seen.set(key, item); titles.add(nt); n++; added++;
     }
     report.push({ source: s.name, feed: f, ok: true, found: r.value.items.length, added: n });
@@ -183,13 +218,14 @@ async function main() {
       const t = Date.parse(it.date); const ts = Number.isFinite(t) ? Math.min(t, now) : now;
       const key = normUrl(it.link);
       if (ts < since || seen.has(key)) continue;
-      seen.set(key, { id: hash(key), title: cut(it.title, 220), url: it.link, source: s.name, sourceId: s.id, category: s.category, market: s.market, date: new Date(ts).toISOString(), excerpt: it.title.length > 220 ? cut(it.title, 320) : '', image: /^https:\/\//.test(it.image) ? it.image : '', collectedAt: new Date(now).toISOString() });
+      seen.set(key, { id: hash(key), title: cut(it.title, 220), url: it.link, source: s.name, sourceId: s.id, category: s.category, market: s.market, date: new Date(ts).toISOString(), excerpt: it.title.length > 220 ? cut(it.title, 320) : '', lang: detectLang(it.title), readMin: 1, image: /^https:\/\//.test(it.image) ? it.image : '', collectedAt: new Date(now).toISOString() });
       n++; added++;
     }
     report.push({ source: 'X via Apify', feed: 'apify', ok: true, found: apify.items.length, added: n });
   }
 
-  const items = [...seen.values()].filter((i) => Date.parse(i.date) >= since).sort((a, b) => b.date.localeCompare(a.date)).slice(0, MAX_ITEMS);
+  const items = cluster([...seen.values()].filter((i) => Date.parse(i.date) >= since).sort((a, b) => b.date.localeCompare(a.date)).slice(0, MAX_ITEMS))
+    .map((i) => ({ ...i, lang: i.lang || detectLang(`${i.title} ${i.excerpt}`) }));
   const out = { updatedAt: new Date(now).toISOString(), origin, sources: sources.length, added, apifySpentUsd: apify?.spent ?? null, items, report };
   await writeFile(OUT, JSON.stringify(out, null, 1));
   for (const r of report) console.log(`${r.ok ? '✓' : '✗'} ${r.source} — ${r.feed} ${r.ok ? `(${r.found} letti, ${r.added} nuovi)` : r.error}`);

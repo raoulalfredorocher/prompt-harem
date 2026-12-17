@@ -84,6 +84,19 @@ service cloud.firestore {
         && request.resource.data.order is number;
     }
 
+    // Arricchimento in italiano delle notizie (traduzione, categorie, TL;DR, entità): lo scrive l'app con la chiave Gemini dell'admin.
+    match /newsAi/{id} {
+      allow read: if canRead();
+      allow write: if isOwner() && request.resource.data.titleIt is string && request.resource.data.categories is list;
+    }
+
+    // La tua opinione sulla notizia (solo Raoul la scrive; minimo 150 caratteri).
+    match /newsOpinions/{id} {
+      allow read: if canRead();
+      allow write: if isOwner() && request.resource.data.text is string
+        && request.resource.data.text.size() >= 150 && request.resource.data.text.size() <= 10000;
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

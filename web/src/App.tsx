@@ -21,6 +21,7 @@ import { ConnectorModal } from './components/ConnectorModal';
 import { getExportId, syncExport } from './mcpExport';
 import { detectRole, type Role } from './users';
 import { AdminModal } from './components/AdminModal';
+import { seedNewsCatalog } from './newsAi';
 
 function blankTemplate(): PromptTemplate {
   const now = Date.now();
@@ -110,6 +111,16 @@ export default function App() {
   }, [user, demo]);
   const isAdmin = role === 'admin';
   const canEdit = role === 'admin' || role === 'editor';
+
+  // Raoul News AI 24: agente, capability e template nel catalogo, creati in automatico (solo admin, una volta per versione).
+  const newsSeeded = useRef(false);
+  useEffect(() => {
+    if (!loaded || demo || !isAdmin || newsSeeded.current) return;
+    newsSeeded.current = true;
+    seedNewsCatalog(items, savePrompt, saveAsNewVersion)
+      .then((n) => n && notify(`Catalogo: ${n} elementi di Raoul News AI 24 aggiunti`))
+      .catch((e) => notify(`Catalogo notizie non aggiornato: ${e instanceof Error ? e.message : e}`));
+  }, [loaded, demo, isAdmin, items, notify]);
 
   // Connettore Claude: mantiene allineata la copia del catalogo letta dal server MCP (solo admin).
   useEffect(() => {
@@ -447,7 +458,7 @@ export default function App() {
         </div>
       </header>
 
-      {view === 'news' ? <News live={!demo} canEdit={canEdit} canDelete={isAdmin} notify={notify} /> : view === 'guide' ? <Guide items={items} onOpen={setUsing} /> : <>
+      {view === 'news' ? <News live={!demo} canEdit={canEdit} canDelete={isAdmin} notify={notify} items={items} /> : view === 'guide' ? <Guide items={items} onOpen={setUsing} /> : <>
       <h1 className="guide-title catalog-title">Catalogo</h1>
       <section className="search-hero">
         <div className="search-box">

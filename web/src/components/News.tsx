@@ -1,7 +1,10 @@
-import { Fragment, useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { SOURCES, SOURCES_HEAD } from '../news-sources';
 import { Modal } from './Modal';
-import { deleteSource, loadNews, saveSource, seedSourcesOnce, subscribeSources, type NewsFile, type SourceRow } from '../newsStore';
+import { deleteSource, saveSource, seedSourcesOnce, subscribeSources, type NewsItem, type SourceRow } from '../newsStore';
+import type { NewsAi } from '../newsAi';
+import type { PromptTemplate } from '../../../shared/core';
+import { NewsDashboard, SocialCabin } from './NewsDashboard';
 import SELECTION from '../../../news/selection.json';
 
 const PICK = new Map(SELECTION.sources.map((x) => [x.n, x]));
@@ -13,10 +16,11 @@ function Linked({ text }: { text: string }) {
 }
 
 // Struttura del percorso "Raoul News AI 24": i contenuti verranno definiti in seguito.
-const STEPS = ['Le fonti', 'Dashboard di notizie', 'Raoul News AI 24'];
+const STEPS = ['Le fonti', 'Dashboard di notizie', 'Raoul News AI 24', 'Cabina social'];
 
-export function News({ live, canEdit, canDelete, notify }: { live: boolean; canEdit: boolean; canDelete: boolean; notify: (m: string) => void }) {
+export function News({ live, canEdit, canDelete, notify, items }: { live: boolean; canEdit: boolean; canDelete: boolean; notify: (m: string) => void; items: PromptTemplate[] }) {
   const [i, setI] = useState(0);
+  const [cabin, setCabin] = useState<{ n: NewsItem; ai?: NewsAi } | null>(null);
   const [rows, setRows] = useState<SourceRow[]>(live ? [] : STATIC);
   const [editing, setEditing] = useState<SourceRow | null>(null);
   const [onlyActive, setOnlyActive] = useState(false);
@@ -79,7 +83,8 @@ export function News({ live, canEdit, canDelete, notify }: { live: boolean; canE
                 ))}</tbody>
               </table>
             </div>
-          </> : i === 1 ? <Dashboard /> : <p className="lead">Sezione in preparazione.</p>}
+          </> : i === 1 ? <NewsDashboard items={items} isAdmin={canDelete} live={live} notify={notify} onCreateContent={(n, ai) => { setCabin({ n, ai }); go(3); }} />
+            : i === 3 ? <SocialCabin n={cabin?.n ?? null} ai={cabin?.ai} onBack={() => go(1)} /> : <p className="lead">Sezione in preparazione.</p>}
         </section>
       </div>
       {editing && (
@@ -117,65 +122,3 @@ export function News({ live, canEdit, canDelete, notify }: { live: boolean; canE
   );
 }
 
-const RANGES = [{ k: '1', l: 'Ultime 24 ore', d: 1 }, { k: '3', l: 'Ultimi 3 giorni', d: 3 }, { k: '7', l: 'Ultimi 7 giorni', d: 7 }, { k: '30', l: 'Ultimi 30 giorni', d: 30 }];
-const fmt = (iso: string) => new Date(iso).toLocaleString('it-IT', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-const fmtDay = (iso: string) => new Date(iso).toLocaleDateString('it-IT', { weekday: 'short', day: 'numeric', month: 'short' });
-const tint = (c: string) => /lab/i.test(c) ? 'type-prompt' : /istitut|paper/i.test(c) ? 'type-skill' : /testate/i.test(c) ? 'type-capability' : /blog|newsletter|substack/i.test(c) ? 'type-system' : 'type-agent';
-
-function Dashboard() {
-  const [data, setData] = useState<NewsFile | null | undefined>(undefined);
-  const [err, setErr] = useState('');
-  const [q, setQ] = useState('');
-  const [cat, setCat] = useState('');
-  const [src, setSrc] = useState('');
-  const [range, setRange] = useState('7');
-  useEffect(() => { loadNews().then(setData).catch((e) => { setErr(String(e?.message || e)); setData(null); }); }, []);
-  const items = data?.items ?? [];
-  const cats = useMemo(() => [...new Set(items.map((x) => x.category))].sort(), [items]);
-  const srcs = useMemo(() => [...new Set(items.map((x) => x.source))].sort(), [items]);
-  const visible = useMemo(() => {
-    const since = Date.now() - (RANGES.find((r) => r.k === range)?.d ?? 7) * 864e5;
-    const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-    return items.filter((x) => Date.parse(x.date) >= since && (!cat || x.category === cat) && (!src || x.source === src)
-      && words.every((w) => `${x.title} ${x.excerpt} ${x.source}`.toLowerCase().includes(w)));
-  }, [items, q, cat, src, range]);
-  const failed = (data?.report ?? []).filter((r) => !r.ok);
-  if (data === undefined) return <p className="lead">Caricamento delle notizie…</p>;
-  if (!data) return <p className="lead">{err ? `Notizie non disponibili (${err}).` : 'La prima raccolta non è ancora avvenuta: le notizie compaiono qui dopo il primo giro del job giornaliero.'}</p>;
-  return <>
-    <p className="lead">Aggiornato {fmt(data.updatedAt)} · {data.sources} fonti attive · {data.added} nuove all'ultimo giro · raccolta ogni giorno alle 23:30 di New York (05:30 in Italia).</p>
-    <div className="filters news-filters">
-      <input className="news-search" type="search" placeholder="Cerca nelle notizie" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Cerca nelle notizie" />
-      <select value={range} onChange={(e) => setRange(e.target.value)} aria-label="Periodo">{RANGES.map((r) => <option key={r.k} value={r.k}>{r.l}</option>)}</select>
-      <select value={cat} onChange={(e) => setCat(e.target.value)} aria-label="Categoria"><option value="">Tutte le categorie</option>{cats.map((c) => <option key={c}>{c}</option>)}</select>
-      <select value={src} onChange={(e) => setSrc(e.target.value)} aria-label="Fonte"><option value="">Tutte le fonti</option>{srcs.map((c) => <option key={c}>{c}</option>)}</select>
-    </div>
-    <p className="result-count">{visible.length} notizie</p>
-    {visible.length === 0 ? <p className="empty">Nessuna notizia per questi filtri.</p> : (
-      <div className="grid news-grid">
-        {visible.map((x) => (
-          <article key={x.id} className={`card news-card ${tint(x.category)}`}>
-            <div className="card-top">
-              <span className="badge badge-type">{x.category}</span>
-              <span className="card-category">{x.market}</span>
-              <span className="spacer" />
-              <time className="meta" dateTime={x.date}>{fmtDay(x.date)}</time>
-            </div>
-            <h3 className="card-title"><a href={x.url} target="_blank" rel="noopener noreferrer">{x.title}</a></h3>
-            <div className="news-body">
-              {x.image && <img className="news-img" src={x.image} alt="" loading="lazy" referrerPolicy="no-referrer" onError={(e) => { e.currentTarget.style.display = 'none'; }} />}
-              {x.excerpt && <p className="card-desc">{x.excerpt}</p>}
-            </div>
-            <footer className="card-foot">
-              <strong className="news-source">{x.source}</strong>
-              <span className="spacer" />
-              <a className="btn btn-primary" href={x.url} target="_blank" rel="noopener noreferrer">Leggi →</a>
-            </footer>
-          </article>
-        ))}
-      </div>
-    )}
-    {failed.length > 0 && <details className="news-report"><summary>{failed.length} feed non raggiunti all'ultimo giro</summary>
-      <ul>{failed.map((f) => <li key={f.feed}>{f.source}: {f.feed} ({f.error})</li>)}</ul></details>}
-  </>;
-}

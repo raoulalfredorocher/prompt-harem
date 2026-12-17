@@ -127,7 +127,7 @@ async function pub() {
 async function catalogBody(field, id) {
   const f = await pub();
   // Copie del catalogo superate da una versione approvata più recente nel repo: vale il repo finché l'app non ripubblica.
-  const stale = field === 'index' && !/launchIndex/.test(f[field]?.stringValue ?? '');
+  const stale = field === 'index' && !/In caso di dubbio, false/.test(f[field]?.stringValue ?? '');
   if (f[field]?.stringValue && !stale) return { body: f[field].stringValue, from: 'catalogo' };
   const cat = JSON.parse(await readFile(here('../seed/news-catalog.json'), 'utf8'));
   return { body: cat.items.find((t) => t.id === id).body, from: 'copia nel repo' };
@@ -145,7 +145,7 @@ function computeIndex(n, w, pre = false) {
   const v = vendor * w.vendor + cov * w.coverage + (s.impact / 10) * w.impact + (s.novelty / 10) * w.novelty + (s.relevance / 10) * w.relevance + AUTH(n.category) * w.authority - (s.hype / 10) * w.hype;
   return Math.max(1, Math.min(100, Math.round(v)));
 }
-const IX_V = 2;
+const IX_V = 3;
 const romeDay = (d) => new Date(d).toLocaleDateString('sv-SE', { timeZone: 'Europe/Rome' });
 async function scoreIndex(data, model, status, t0) {
   const { body, from } = await catalogBody('index', 'news-agente-raoul-index');
@@ -171,6 +171,9 @@ async function scoreIndex(data, model, status, t0) {
   const ev = (n) => { let k = (n.ix?.event || '').toLowerCase(); for (const v of w.vendors ?? []) k = k.replaceAll(String(v).toLowerCase(), ''); return k.replace(/[^a-z0-9.]+/g, ' ').trim(); };
   const H = (w.eventHours ?? 72) * 3600e3;
   const scored = data.items.filter((n) => n.inDash && n.ai?.v === AI_V && n.ix);
+  // Lancio = giudizio dell'LLM e laboratorio primario presente nella fonte o tra le aziende della notizia.
+  const labs = (w.primaryLabs ?? []).map((l) => String(l).toLowerCase());
+  const isLaunch = (x) => x.ix.launch && (x.ai?.categories ?? []).some((c) => c === 'Modelli' || c === 'Nuove capabilities') && labs.some((l) => [x.source, ...(x.ai?.entities ?? []).filter((e) => /azienda/i.test(e.type)).map((e) => e.name)].join(' ').toLowerCase().includes(l));
   const groups = new Map();
   for (const n of scored) { const k = ev(n); if (k) (groups.get(k) ?? groups.set(k, []).get(k)).push(n); }
   for (const n of data.items) { delete n.index; delete n.event; delete n.evCoverage; }
@@ -178,7 +181,7 @@ async function scoreIndex(data, model, status, t0) {
     const g = (groups.get(ev(n)) ?? [n]).filter((x) => Math.abs(Date.parse(x.date) - Date.parse(n.date)) <= H);
     n.event = ev(n) || n.id;
     n.evCoverage = Math.max(n.coverage ?? 1, new Set(g.map((x) => x.source)).size);
-    n.index = g.some((x) => x.ix.launch) ? (w.launchIndex ?? 100) : computeIndex({ ...n, coverage: n.evCoverage }, w);
+    n.index = g.some(isLaunch) ? (w.launchIndex ?? 100) : computeIndex({ ...n, coverage: n.evCoverage }, w);
   }
 }
 
@@ -188,7 +191,7 @@ async function select(data, status) {
   const r = block(body, 'rules');
   // Le scelte già pubblicate restano; i giri successivi aggiungono solo fino a maxPerDay.
   const ids = new Set(data.items.map((n) => n.id));
-  if (data.picksV !== 2) { data.picks = {}; data.picksV = 2; } // nuova regola per evento: si riparte da zero una volta
+  if (data.picksV !== 3) { data.picks = {}; data.picksV = 3; } // nuova regola per evento: si riparte da zero una volta
   const picks = Object.fromEntries(Object.entries(data.picks ?? {}).map(([d, l]) => [d, l.filter((id) => ids.has(id))]));
   // Un solo articolo per evento: la fonte primaria (laboratorio), poi l'Index più alto, poi il più vecchio.
   const prim = (n) => (/Lab Primari/i.test(n.category) ? 1 : 0);

@@ -29,7 +29,7 @@ export function NewsDashboard({ items: catalog, isAdmin, live, notify, onCreateC
   const [data, setData] = useState<NewsFile | null | undefined>(() => cachedNews() ?? undefined);
   const [err, setErr] = useState('');
   const [q, setQ] = useState('');
-  const [cat, setCat] = useState('');
+  const [cats, setCats] = useState<string[]>([]);
   const [src, setSrc] = useState('');
   const [range, setRange] = useState('7');
   const [minIdx, setMinIdx] = useState('0');
@@ -38,7 +38,7 @@ export function NewsDashboard({ items: catalog, isAdmin, live, notify, onCreateC
   const [open, setOpen] = useState<NewsItem | null>(null);
 
   useEffect(() => { loadNews().then((d) => setData(d)).catch((e) => { setErr(String(e?.message || e)); setData((x) => x ?? null); }); }, []);
-  useEffect(() => setPage(1), [q, cat, src, range, minIdx, entity]);
+  useEffect(() => setPage(1), [q, cats, src, range, minIdx, entity]);
 
   const items = useMemo(() => data?.items ?? [], [data]);
   const ai = useMemo(() => new Map(items.filter((n) => n.ai?.titleIt).map((n) => [n.id, n.ai as NewsAi])), [items]);
@@ -53,11 +53,11 @@ export function NewsDashboard({ items: catalog, isAdmin, live, notify, onCreateC
     const words = norm(q).split(/\s+/).filter(Boolean);
     return items.filter((x) => {
       const a = ai.get(x.id);
-      return Date.parse(x.date) >= since && (!cat || catsOf(x).includes(cat)) && (!src || x.source === src)
+      return Date.parse(x.date) >= since && (!cats.length || catsOf(x).some((c) => cats.includes(c))) && (!src || x.source === src)
         && (idx.get(x.id) ?? 0) >= Number(minIdx) && (!entity || a?.entities.some((e) => e.name === entity))
         && words.every((w) => norm(`${a?.titleIt ?? ''} ${a?.summary ?? ''} ${x.title} ${x.excerpt} ${x.source}`).includes(w));
     });
-  }, [items, ai, idx, q, cat, src, range, minIdx, entity]);
+  }, [items, ai, idx, q, cats, src, range, minIdx, entity]);
 
   const failed = (data?.report ?? []).filter((r) => !r.ok);
   if (data === undefined) return <p className="lead">Caricamento delle notizie…</p>;
@@ -69,10 +69,13 @@ export function NewsDashboard({ items: catalog, isAdmin, live, notify, onCreateC
     <div className="filters news-filters">
       <input className="news-search" type="search" placeholder="Cerca nelle notizie" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Cerca nelle notizie" />
       <select value={range} onChange={(e) => setRange(e.target.value)} aria-label="Periodo">{RANGES.map((r) => <option key={r.k} value={r.k}>{r.l}</option>)}</select>
-      <select value={cat} onChange={(e) => setCat(e.target.value)} aria-label="Categoria"><option value="">Tutte le categorie</option>{NEWS_CATEGORIES.map((c) => <option key={c}>{c}</option>)}</select>
       <select value={minIdx} onChange={(e) => setMinIdx(e.target.value)} aria-label="Raoul Index">{INDEX.map((r) => <option key={r.k} value={r.k}>{r.l}</option>)}</select>
       <select value={src} onChange={(e) => setSrc(e.target.value)} aria-label="Fonte"><option value="">Tutte le fonti</option>{srcs.map((c) => <option key={c}>{c}</option>)}</select>
       {entity && <button className="tag tag-on" onClick={() => setEntity('')}>{entity} ✕</button>}
+    </div>
+    <div className="tag-filter" role="group" aria-label="Categorie (selezione multipla)">
+      {NEWS_CATEGORIES.map((c) => <button key={c} className={`tag ${cats.includes(c) ? 'tag-on' : ''}`} aria-pressed={cats.includes(c)} onClick={() => setCats(cats.includes(c) ? cats.filter((x) => x !== c) : [...cats, c])}>{c}</button>)}
+      {cats.length > 0 && <button className="link-btn" onClick={() => setCats([])}>Tutte le categorie</button>}
     </div>
     <p className="result-count">{visible.length} notizie</p>
     {visible.length === 0 ? <p className="empty">Nessuna notizia per questi filtri.</p> : (

@@ -48,7 +48,7 @@ async function pickModel() {
   const vers = (re) => all.filter((n) => re.test(n) && !/latest/.test(n)).sort((a, b) => ver(b) - ver(a) || a.length - b.length);
   const uniq = (l) => [...new Set(l.filter(Boolean))];
   const lite = vers(/^gemini-[\d.]+-flash-lite$/), flash = vers(/^gemini-[\d.]+-flash$/);
-  MODELS = uniq([best(/^gemini-[\d.]+-flash-lite/), ...lite.slice(1, 3), ...flash.slice(0, 2)]);
+  MODELS = uniq([best(/^gemini-[\d.]+-flash-lite/), ...flash.slice(0, 2), ...lite.slice(1, 3)]);
   if (!MODELS.length) MODELS = ['gemini-flash-lite-latest'];
   console.log(`Modelli: ${MODELS.join(', ')}`);
   return MODELS[0];
@@ -57,7 +57,28 @@ let MODELS = [];
 let mi = 0;
 
 class Quota extends Error {}
-async function generate(_model, prompt) {
+/* Riserva finale: Workers AI di Cloudflare (piano gratuito, 10.000 neuroni al giorno), solo se tutti i modelli Gemini falliscono. */
+const CF = process.env.CLOUDFLARE_API_TOKEN;
+const CF_MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
+let cfAccount, cfOff = false;
+async function cfGenerate(prompt) {
+  const h = { Authorization: `Bearer ${CF}`, 'Content-Type': 'application/json' };
+  cfAccount ??= (await (await fetch('https://api.cloudflare.com/client/v4/accounts', { headers: h })).json()).result?.[0]?.id;
+  if (!cfAccount) throw new Error('Workers AI: account Cloudflare non leggibile');
+  const r = await fetch(`https://api.cloudflare.com/client/v4/accounts/${cfAccount}/ai/run/${CF_MODEL}`, { method: 'POST', headers: h, body: JSON.stringify({ messages: [{ role: 'user', content: prompt }], max_tokens: 8000, temperature: 0.2 }), signal: AbortSignal.timeout(120000) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok || !d.success) throw new Error(`Workers AI HTTP ${r.status}: ${d.errors?.[0]?.message ?? ''}`.slice(0, 160));
+  const out = d.result?.response;
+  return typeof out === 'string' ? out.replace(/^[\s\S]*?(\[[\s\S]*\])[\s\S]*$/, '$1') : JSON.stringify(out);
+}
+async function generate(model, prompt) {
+  try { return await geminiGenerate(model, prompt); } catch (e) {
+    if (!CF || cfOff) throw e;
+    console.log(`Gemini non disponibile (${e.message.slice(0, 80)}): uso Workers AI`);
+    try { return await cfGenerate(prompt); } catch (e2) { if (/neuron|quota|limit|429/i.test(e2.message)) cfOff = true; throw e2; }
+  }
+}
+async function geminiGenerate(_model, prompt) {
   const dead = new Set();
   for (let attempt = 0; ; attempt++) {
     const model = MODELS[mi % MODELS.length] ?? _model;

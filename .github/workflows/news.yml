@@ -4,7 +4,8 @@
 # Salva news.json sul branch news-data, che l'app legge da raw.githubusercontent.com.
 # Secret facoltativo APIFY_TOKEN: aggiunge gli account X via Apify, con tetto di spesa mensile (news/selection.json).
 # Secret GEMINI_API_KEY: traduce e classifica in italiano (news/enrich.mjs); le notizie rimaste in attesa
-# per i limiti del piano gratuito di Gemini si riprendono al giro successivo.
+# per i limiti del piano gratuito di Gemini si riprendono al giro successivo. Riserva finale: Workers AI di Cloudflare
+# (secret CLOUDFLARE_API_TOKEN, piano gratuito) se tutti i modelli Gemini falliscono.
 name: Raccolta notizie
 
 on:
@@ -48,6 +49,7 @@ jobs:
         run: node news/enrich.mjs data/news.json
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Pubblica news.json
         working-directory: data
         run: |

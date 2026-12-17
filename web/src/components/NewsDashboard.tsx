@@ -19,8 +19,8 @@ function nextRun(): string {
   return d.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
 }
 
-function IndexBadge({ v, big }: { v: number; big?: boolean }) {
-  return <span className={`rindex ${big ? 'rindex-big' : ''}`} style={{ background: indexColor(v) }} title="Raoul Index">{v}</span>;
+function IndexBadge({ v, big, prov }: { v: number; big?: boolean; prov?: boolean }) {
+  return <span className={`rindex ${big ? 'rindex-big' : ''}`} style={{ background: prov ? '#b8b8b8' : indexColor(v) }} title={prov ? 'Raoul Index provvisorio: l\'agente non l\'ha ancora calcolato' : 'Raoul Index'}>{prov ? `~${v}` : v}</span>;
 }
 
 interface Props { items: PromptTemplate[]; isAdmin: boolean; live: boolean; notify: (m: string) => void; onCreateContent: (n: NewsItem, ai?: NewsAi) => void }
@@ -92,7 +92,7 @@ export function NewsDashboard({ items: catalog, isAdmin, live, notify }: DashPro
                 <span className="spacer" />
                 {(x.coverage ?? 1) > 1 && <span className="meta">{x.coverage} fonti</span>}
                 <time className="meta" dateTime={x.date}>{fmtDay(x.date)}</time>
-                <IndexBadge v={v} />
+                <IndexBadge v={v} prov={typeof x.index !== 'number'} />
               </div>
               <h3 className="card-title"><button className="news-title-btn" onClick={() => setOpen(x)}>{a?.titleIt || x.title}</button></h3>
               <div className="news-body">
@@ -163,7 +163,7 @@ function Detail({ n, ai, all, aiMap, index, catalog, isAdmin, live, notify, pend
         <h3 className="detail-area-title">1 · Contesto</h3>
         <div className="detail-head">
           <h2 className="detail-title">{ai?.titleIt || n.title}</h2>
-          <IndexBadge v={index} big />
+          <IndexBadge v={index} big prov={typeof n.index !== 'number'} />
         </div>
         {ai?.titleIt && ai.titleIt !== n.title && <p className="meta">Titolo originale: {n.title}</p>}
         <p>{ai?.summary || n.excerpt || 'Riassunto non disponibile.'}</p>
@@ -175,7 +175,7 @@ function Detail({ n, ai, all, aiMap, index, catalog, isAdmin, live, notify, pend
           <div><dt>Lettura</dt><dd>{n.readMin ? `${n.readMin} min` : 'n.d.'}</dd></div>
           <div><dt>Lingua originale</dt><dd>{LANG[n.lang ?? ''] ?? (n.lang || 'n.d.')}</dd></div>
           <div><dt>Fonte</dt><dd>{n.source} · {n.category}</dd></div>
-          <div><dt>Raoul Index</dt><dd>{index} su 100</dd></div>
+          <div><dt>Raoul Index</dt><dd>{index} su 100{typeof n.index !== 'number' && <span className="meta"> (provvisorio, in attesa dell'agente Raoul Index)</span>}</dd></div>
         </dl>
         {!actions && <div className="modal-actions"><span className="spacer" /><a className="btn btn-primary" href={n.url} target="_blank" rel="noopener noreferrer">Leggi la fonte →</a></div>}
       </section>

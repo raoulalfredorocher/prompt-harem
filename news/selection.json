@@ -1,6 +1,6 @@
 {
-  "note": "Fonti attive per la raccolta automatica (numero di riga della tabella Le fonti). Applicate dall'app all'apertura; poi si modificano dall'interfaccia.",
-  "version": 2,
+  "note": "Fonti attive per la raccolta automatica (numero di riga della tabella Le fonti). Le righe X / Twitter senza feed si leggono con Apify. Applicate dall'app all'apertura; poi si modificano dall'interfaccia.",
+  "version": 3,
   "sources": [
     {
       "n": 1,
@@ -108,39 +108,6 @@
       ]
     },
     {
-      "n": 61,
-      "feeds": [
-        "https://www.wired.com/feed/tag/ai/latest/rss"
-      ]
-    },
-    {
-      "n": 52,
-      "feeds": [
-        "https://www.agendadigitale.eu/feed/"
-      ],
-      "filterAI": true
-    },
-    {
-      "n": 53,
-      "feeds": [
-        "https://www.ai4business.it/feed/"
-      ]
-    },
-    {
-      "n": 54,
-      "feeds": [
-        "https://www.wired.it/feed/rss"
-      ],
-      "filterAI": true
-    },
-    {
-      "n": 55,
-      "feeds": [
-        "https://www.ilsole24ore.com/rss/tecnologia.xml"
-      ],
-      "filterAI": true
-    },
-    {
       "n": 66,
       "feeds": [
         "https://restofworld.org/feed/latest/"
@@ -194,32 +161,128 @@
       "feeds": [
         "https://t.me/s/datapizza"
       ]
+    },
+    {
+      "n": 15,
+      "feeds": [
+        "https://api-docs.deepseek.com/news/"
+      ]
+    },
+    {
+      "n": 16,
+      "feeds": [
+        "https://qwenlm.github.io/blog/"
+      ]
+    },
+    {
+      "n": 77,
+      "feeds": [
+        "https://datapizza.tech/it/blog/"
+      ]
+    },
+    {
+      "n": 116,
+      "feeds": [
+        "https://www.youtube.com/@datapizza"
+      ]
+    },
+    {
+      "n": 83,
+      "feeds": []
+    },
+    {
+      "n": 84,
+      "feeds": []
+    },
+    {
+      "n": 85,
+      "feeds": []
+    },
+    {
+      "n": 86,
+      "feeds": []
+    },
+    {
+      "n": 87,
+      "feeds": []
+    },
+    {
+      "n": 89,
+      "feeds": []
+    },
+    {
+      "n": 90,
+      "feeds": []
+    },
+    {
+      "n": 91,
+      "feeds": []
+    },
+    {
+      "n": 92,
+      "feeds": []
+    },
+    {
+      "n": 93,
+      "feeds": [],
+      "filterAI": true
+    },
+    {
+      "n": 94,
+      "feeds": [],
+      "filterAI": true
+    },
+    {
+      "n": 95,
+      "feeds": []
+    },
+    {
+      "n": 96,
+      "feeds": []
+    },
+    {
+      "n": 97,
+      "feeds": []
+    },
+    {
+      "n": 98,
+      "feeds": []
+    },
+    {
+      "n": 99,
+      "feeds": []
+    },
+    {
+      "n": 100,
+      "feeds": []
+    },
+    {
+      "n": 101,
+      "feeds": []
+    },
+    {
+      "n": 102,
+      "feeds": []
+    },
+    {
+      "n": 138,
+      "feeds": [],
+      "filterAI": true
+    },
+    {
+      "n": 139,
+      "feeds": [],
+      "filterAI": true
+    },
+    {
+      "n": 140,
+      "feeds": [],
+      "filterAI": true
     }
   ],
   "apify": {
-    "note": "Account X tecnici e autorevoli letti con Apify (solo cron e avvio manuale). Tetto: si salta il giro se la spesa Apify del mese supera monthlyCapUsd.",
+    "note": "Account X letti con Apify (solo giro delle 04:30 UTC e avvio manuale): sono le righe X / Twitter con Raccolta attiva. Per i profili con filterAI si tengono solo i post sull'AI. Tetto: si salta il giro se la spesa Apify del mese supera monthlyCapUsd.",
     "actor": "kaitoeasyapi~twitter-x-data-tweet-scraper-pay-per-result-cheapest",
-    "rows": [
-      83,
-      84,
-      85,
-      86,
-      87,
-      89,
-      90,
-      91,
-      92,
-      93,
-      94,
-      95,
-      96,
-      97,
-      98,
-      99,
-      100,
-      101,
-      102
-    ],
     "maxItemsPerHandle": 20,
     "maxRunUsd": 0.15,
     "monthlyCapUsd": 4

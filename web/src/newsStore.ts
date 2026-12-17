@@ -25,6 +25,8 @@ export async function seedSourcesOnce(): Promise<void> {
     const s = chosen.get(id);
     b.set(doc(col, id), s ? { collect: true, feeds: s.feeds, filterAI: Boolean((s as { filterAI?: boolean }).filterAI) } : { collect: false }, { merge: true });
   });
+  // Righe nuove della tabella (per esempio i profili X aggiunti) che Raoul non ha ancora: si creano.
+  SELECTION.sources.filter((x) => x.n > 137 && !ids.includes(sid(x.n)) && SOURCES[x.n - 1]).forEach((x) => b.set(doc(col, sid(x.n)), { order: x.n, cells: SOURCES[x.n - 1], collect: true, feeds: x.feeds, filterAI: Boolean((x as { filterAI?: boolean }).filterAI) }));
   b.set(flag, { seeded: true, selectionVersion: SELECTION.version }, { merge: true });
   await b.commit();
 }

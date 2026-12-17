@@ -13,6 +13,9 @@ const PER_FEED = 25;
 const UA = 'Mozilla/5.0 (compatible; PromptHaremNews/1.0; +https://prompt-harem.web.app)';
 const AI_RE = /\b(ai|a\.i\.|ia|intelligenza artificiale|artificial intelligence|llm|llms|gpt|chatgpt|openai|anthropic|claude|gemini|deepmind|copilot|machine learning|deep learning|neural|genai|generative|generativa|agent|agenti|agentic|transformer|mistral|llama|nvidia|chatbot|modello linguistico|language model|diffusion|robot|robotica)\b/i;
 
+// Per i profili X personali (filterAI): anche i nomi di prodotti AI che AI_RE non coglie.
+const X_AI_RE = /grok|\bxai\b|\bagi\b|superintelligen|\bgpus?\b|data ?cent|meta ai|llama|neuralink|optimus|prometheus|\bmodel/i;
+const xHandle = (c) => (/^X \/ Twitter/.test(c[1] || '') && (c[4] || '').match(/x\.com\/([A-Za-z0-9_]+)/)?.[1]) || '';
 const here = (p) => new URL(p, import.meta.url);
 
 /* ---------- fonti ---------- */
@@ -26,15 +29,15 @@ async function sourcesFromFirestore() {
   return rows.map(({ document: d }) => {
     const f = d.fields || {};
     const cells = val(f.cells) || [];
-    return { id: d.name.split('/').pop(), n: Number(cells[0]) || 0, category: cells[1] || '', name: cells[2] || '', market: cells[5] || '', feeds: val(f.feeds) || [], filterAI: Boolean(val(f.filterAI)) };
-  }).filter((s) => s.feeds.length);
+    return { id: d.name.split('/').pop(), n: Number(cells[0]) || 0, category: cells[1] || '', name: cells[2] || '', market: cells[5] || '', feeds: val(f.feeds) || [], filterAI: Boolean(val(f.filterAI)), x: xHandle(cells) };
+  }).filter((s) => s.feeds.length || s.x);
 }
 
 async function sourcesFromRepo() {
   const sel = JSON.parse(await readFile(here('./selection.json'), 'utf8'));
   const ts = await readFile(here('../web/src/news-sources.ts'), 'utf8');
   const rows = JSON.parse(ts.slice(ts.indexOf('= [', ts.indexOf('export const SOURCES:')) + 2).replace(/;\s*$/, ''));
-  return sel.sources.map((s) => { const c = rows[s.n - 1] || []; return { id: `s${String(s.n).padStart(4, '0')}`, n: s.n, category: c[1] || '', name: c[2] || '', market: c[5] || '', feeds: s.feeds, filterAI: Boolean(s.filterAI) }; });
+  return sel.sources.map((s) => { const c = rows[s.n - 1] || []; return { id: `s${String(s.n).padStart(4, '0')}`, n: s.n, category: c[1] || '', name: c[2] || '', market: c[5] || '', feeds: s.feeds, filterAI: Boolean(s.filterAI), x: xHandle(c) }; });
 }
 
 /* ---------- parser RSS/Atom minimale ---------- */
@@ -77,17 +80,16 @@ export function parseFeed(xml) {
 }
 
 /* ---------- X via Apify (a pagamento: tetto mensile e per giro) ---------- */
-async function collectApify(now) {
+async function collectApify(now, xs) {
   const token = process.env.APIFY_TOKEN;
   if (!token || process.env.APIFY !== 'on') { console.log('Apify: non attivo in questo giro.'); return null; }
   const sel = JSON.parse(await readFile(here('./selection.json'), 'utf8')).apify;
-  const ts = await readFile(here('../web/src/news-sources.ts'), 'utf8');
-  const rows = JSON.parse(ts.slice(ts.indexOf('= [', ts.indexOf('export const SOURCES:')) + 2).replace(/;\s*$/, ''));
   const api = 'https://api.apify.com/v2';
   const lim = await fetch(`${api}/users/me/limits`, { headers: { Authorization: `Bearer ${token}` } }).then((r) => r.json());
   const spent = Number(lim?.data?.current?.monthlyUsageUsd) || 0;
   if (spent >= sel.monthlyCapUsd) { console.log(`Apify: spesa del mese ${spent.toFixed(2)} $ ≥ tetto ${sel.monthlyCapUsd} $, giro saltato.`); return { spent, skipped: true, items: [] }; }
-  const accounts = sel.rows.map((n) => { const c = rows[n - 1] || []; const h = (c[4] || '').match(/x\.com\/([A-Za-z0-9_]+)/)?.[1]; return h && { h: h.toLowerCase(), n, name: c[2], category: c[1], market: c[5] }; }).filter(Boolean);
+  const accounts = xs.map((s) => ({ h: s.x.toLowerCase(), id: s.id, name: s.name, category: s.category, market: s.market, filterAI: s.filterAI }));
+  if (!accounts.length) { console.log('Apify: nessun account X con Raccolta attiva.'); return { spent, items: [] }; }
   const day = new Date(now - 2 * 864e5).toISOString().slice(0, 10);
   const input = { searchTerms: accounts.map((a) => `from:${a.h} since:${day} -filter:replies -filter:retweets`), queryType: 'Latest', maxItems: sel.maxItemsPerHandle };
   const r = await fetch(`${api}/acts/${sel.actor}/run-sync-get-dataset-items?timeout=280&maxTotalChargeUsd=${sel.maxRunUsd}`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(input), signal: AbortSignal.timeout(300000) });
@@ -95,11 +97,12 @@ async function collectApify(now) {
   const data = await r.json();
   const by = new Map(accounts.map((a) => [a.h, a]));
   const items = (Array.isArray(data) ? data : []).filter((t) => t.url && t.text && !t.isRetweet && !t.isReply).map((t) => {
-    const a = by.get(String(t.author?.userName || '').toLowerCase()) || { n: 0, name: t.author?.name || 'X', category: 'X / Twitter', market: '' };
+    const a = by.get(String(t.author?.userName || '').toLowerCase()) || { id: 'x', name: t.author?.name || 'X', category: 'X / Twitter', market: '' };
     const text = t.text.replace(/https:\/\/t\.co\/\S+/g, '').replace(/\s+/g, ' ').trim();
     const media = (t.extendedEntities?.media || t.entities?.media || t.media || [])[0];
-    return { s: { id: `s${String(a.n).padStart(4, '0')}`, name: a.name, category: a.category, market: a.market }, it: { title: text, link: t.url, excerpt: '', image: media?.media_url_https || '', date: t.createdAt || '' } };
-  });
+    if (a.filterAI && !AI_RE.test(text) && !X_AI_RE.test(text)) return null;
+    return { s: { id: a.id, name: a.name, category: a.category, market: a.market }, it: { title: text, link: t.url, excerpt: '', image: media?.media_url_https || '', date: t.createdAt || '' } };
+  }).filter(Boolean);
   console.log(`Apify: ${data.length ?? 0} tweet ricevuti, ${items.length} utili. Spesa del mese prima del giro: ${spent.toFixed(2)} $.`);
   return { spent, items };
 }
@@ -189,15 +192,31 @@ async function get(url) {
   return r.text();
 }
 
+/** Feed da una pagina HTML (blog, canale YouTube): segue il <link rel="alternate"> RSS/Atom dichiarato dalla pagina. */
+async function getFeed(url) {
+  const t = await get(url);
+  if (/<(rss|feed|rdf:RDF)[\s>]/i.test(t.slice(0, 2000))) return t;
+  const m = [...t.matchAll(/<link\b[^>]*>/gi)].map((x) => x[0]).find((l) => /rel=["']?alternate/i.test(l) && /application\/(rss|atom)\+xml/i.test(l));
+  const href = m?.match(/href=["']([^"']+)/i)?.[1]?.replace(/&amp;/g, '&');
+  if (!href) throw new Error('nessun feed RSS nella pagina');
+  return get(new URL(href, url).href);
+}
+
 /* ---------- main ---------- */
 async function main() {
   let sources, origin = 'firestore';
   try { sources = await sourcesFromFirestore(); } catch (e) { console.log(`Fonti da Firestore non leggibili (${e.message}).`); }
   if (!sources?.length) { sources = await sourcesFromRepo(); origin = 'selection.json'; }
-  console.log(`Fonti attive: ${sources.length} (da ${origin})`);
+  // Se in Firestore non c'è ancora nessun account X attivo (selezione non applicata), usa quelli di selection.json.
+  let xs = sources.filter((s) => s.x);
+  if (!xs.length) xs = (await sourcesFromRepo()).filter((s) => s.x);
+  console.log(`Fonti attive: ${sources.length} (da ${origin}), di cui ${xs.length} account X`);
 
   let prev = { items: [] };
   try { prev = JSON.parse(await readFile(OUT, 'utf8')); } catch { /* primo giro */ }
+  // Le notizie delle fonti spente escono dall'archivio.
+  const active = new Set([...sources, ...xs].map((s) => s.id));
+  prev.items = prev.items.filter((i) => active.has(i.sourceId));
   const now = Date.now();
   const since = now - KEEP_DAYS * 864e5;
   const seen = new Map(prev.items.map((i) => [normUrl(i.url), i]));
@@ -206,7 +225,7 @@ async function main() {
   let added = 0;
 
   const jobs = sources.flatMap((s) => s.feeds.map((f) => ({ s, f })));
-  const results = await Promise.allSettled(jobs.map(async ({ s, f }) => ({ s, f, items: /^https:\/\/t\.me\/s\//.test(f) ? parseTelegram(await get(f)) : parseFeed(await get(f)) })));
+  const results = await Promise.allSettled(jobs.map(async ({ s, f }) => ({ s, f, items: /^https:\/\/t\.me\/s\//.test(f) ? parseTelegram(await get(f)) : parseFeed(await getFeed(f)) })));
   results.forEach((r, k) => {
     const { s, f } = jobs[k];
     if (r.status === 'rejected') { report.push({ source: s.name, feed: f, ok: false, error: String(r.reason?.message || r.reason) }); return; }
@@ -227,7 +246,7 @@ async function main() {
   });
 
   let apify = null;
-  try { apify = await collectApify(now); } catch (e) { console.log(`Apify: errore (${e.message})`); report.push({ source: 'X via Apify', feed: 'apify', ok: false, error: e.message }); }
+  try { apify = await collectApify(now, xs); } catch (e) { console.log(`Apify: errore (${e.message})`); report.push({ source: 'X via Apify', feed: 'apify', ok: false, error: e.message }); }
   if (apify?.items.length) {
     let n = 0;
     for (const { s, it } of apify.items) {

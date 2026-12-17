@@ -1370,5 +1370,35 @@ export const SOURCES: string[][] = [
 "IT/IT",
 "Tier 1 (Gratis)",
 "Parsing HTML pubblico t.me/s/"
+],
+[
+"138",
+"X / Twitter",
+"Elon Musk",
+"@elonmusk",
+"https://x.com/elonmusk",
+"EN/US",
+"Tier 2 (Apify)",
+"Kaito via Apify, solo post sull'AI"
+],
+[
+"139",
+"X / Twitter",
+"Mark Zuckerberg",
+"@finkd",
+"https://x.com/finkd",
+"EN/US",
+"Tier 2 (Apify)",
+"Kaito via Apify, solo post sull'AI"
+],
+[
+"140",
+"X / Twitter",
+"Jeff Bezos",
+"@JeffBezos",
+"https://x.com/JeffBezos",
+"EN/US",
+"Tier 2 (Apify)",
+"Kaito via Apify, solo post sull'AI"
 ]
 ];

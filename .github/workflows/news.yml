@@ -1,12 +1,17 @@
 # Raoul News AI 24: raccolta giornaliera delle notizie AI dai feed RSS/Atom delle fonti attive.
-# Gira ogni giorno alle 04:30 UTC = 23:30 a New York (ora solare; 00:30 con l'ora legale), cioè a giornata USA chiusa.
+# Gira tre volte al giorno: 04:30, 11:30 e 17:30 UTC (05:30, 12:30 e 18:30 in Italia con l'ora solare).
+# Il giro delle 04:30 (23:30 a New York, giornata USA chiusa) è l'unico che usa Apify.
 # Salva news.json sul branch news-data, che l'app legge da raw.githubusercontent.com.
 # Secret facoltativo APIFY_TOKEN: aggiunge gli account X via Apify, con tetto di spesa mensile (news/selection.json).
+# Secret GEMINI_API_KEY: traduce e classifica in italiano (news/enrich.mjs); le notizie rimaste in attesa
+# per i limiti del piano gratuito di Gemini si riprendono al giro successivo.
 name: Raccolta notizie
 
 on:
   schedule:
     - cron: '30 4 * * *'
+    - cron: '30 11 * * *'
+    - cron: '30 17 * * *'
   workflow_dispatch:
   push:
     branches: [main]
@@ -22,7 +27,7 @@ permissions:
 jobs:
   collect:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -35,9 +40,14 @@ jobs:
       - name: Raccolta
         run: node news/collect.mjs data/news.json
         env:
-          # Apify (account X) solo nel giro schedulato e nell'avvio manuale, mai sui push.
+          # Apify (account X) una volta al giorno: giro delle 04:30 UTC e avvio manuale, mai sui push.
           APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
-          APIFY: ${{ github.event_name != 'push' && 'on' || 'off' }}
+          APIFY: ${{ (github.event.schedule == '30 4 * * *' || github.event_name == 'workflow_dispatch') && 'on' || 'off' }}
+      - name: Traduzione e classificazione in italiano
+        if: hashFiles('data/news.json') != ''
+        run: node news/enrich.mjs data/news.json
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       - name: Pubblica news.json
         working-directory: data
         run: |

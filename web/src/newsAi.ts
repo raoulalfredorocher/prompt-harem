@@ -1,6 +1,6 @@
 import { collection, doc, getDoc, onSnapshot, setDoc, writeBatch, type Unsubscribe } from 'firebase/firestore';
 import { db } from './firebase';
-import { renderPrompt, type PromptTemplate } from '../../shared/core';
+import { normalizeTemplate, renderPrompt, type PromptTemplate } from '../../shared/core';
 import CATALOG from '../../seed/news-catalog.json';
 import type { NewsItem } from './newsStore';
 
@@ -147,7 +147,6 @@ export async function seedNewsCatalog(existing: PromptTemplate[], save: (p: Prom
   const flag = doc(db, 'config', 'news');
   const v = Number((await getDoc(flag)).data()?.catalogVersion) || 0;
   if (v >= CATALOG.version) return 0;
-  const { normalizeTemplate } = await import('../../shared/core');
   let n = 0;
   for (const s of CATALOG.items) {
     const now = Date.now();

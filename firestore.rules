@@ -85,8 +85,9 @@ service cloud.firestore {
     }
 
     // Arricchimento in italiano delle notizie (traduzione, categorie, TL;DR, entità): lo scrive l'app con la chiave Gemini dell'admin.
+    // Lettura pubblica: sono derivati di notizie pubbliche e il job di GitHub Actions li recupera senza credenziali.
     match /newsAi/{id} {
-      allow read: if canRead();
+      allow read: if true;
       allow write: if isOwner() && request.resource.data.titleIt is string && request.resource.data.categories is list;
     }
 

@@ -42,14 +42,21 @@ export const saveSource = (r: SourceRow) => setDoc(doc(col, r.id || doc(col).id)
 export const deleteSource = (id: string) => deleteDoc(doc(col, id));
 
 /* ---------- notizie raccolte dal job giornaliero ---------- */
-export interface NewsItem { id: string; title: string; url: string; source: string; sourceId: string; category: string; market: string; date: string; excerpt: string; image: string; lang?: string; readMin?: number | null; cluster?: string; coverage?: number }
-export interface NewsFile { updatedAt: string; sources: number; added: number; items: NewsItem[]; report: { source: string; feed: string; ok: boolean; error?: string; added?: number }[] }
+export interface NewsItem { id: string; title: string; url: string; source: string; sourceId: string; category: string; market: string; date: string; excerpt: string; image: string; lang?: string; readMin?: number | null; cluster?: string; coverage?: number; kwCategories?: string[]; ai?: import('./newsAi').NewsAi }
+export interface NewsFile { updatedAt: string; sources: number; added: number; items: NewsItem[]; enrichment?: { at: string; done: number; pending: number; error: string }; report: { source: string; feed: string; ok: boolean; error?: string; added?: number }[] }
 
 export const NEWS_URL = 'https://raw.githubusercontent.com/raoulalfredorocher/prompt-harem/news-data/news.json';
 
+const CACHE = 'ph-news-v2';
+/** Ultima copia salvata nel browser: la Dashboard la mostra subito, poi la aggiorna in background. */
+export function cachedNews(): NewsFile | null {
+  try { return JSON.parse(localStorage.getItem(CACHE) || 'null'); } catch { return null; }
+}
 export async function loadNews(): Promise<NewsFile | null> {
   const r = await fetch(`${NEWS_URL}?t=${Math.floor(Date.now() / 300000)}`, { cache: 'no-cache' });
   if (r.status === 404) return null;
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
-  return r.json();
+  const d = (await r.json()) as NewsFile;
+  try { localStorage.setItem(CACHE, JSON.stringify(d)); } catch { /* spazio esaurito: si resta senza cache */ }
+  return d;
 }

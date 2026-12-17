@@ -1,9 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { PromptTemplate } from '../../../shared/core';
-import { loadNews, type NewsFile, type NewsItem } from '../newsStore';
-import {
-  NEWS_CATEGORIES, OPINION_MIN, RateLimited, enrichBatch, indexColor, loadOpinion, raoulIndex, saveOpinion, subscribeAi, writeMessage, type NewsAi
-} from '../newsAi';
+import { cachedNews, loadNews, type NewsFile, type NewsItem } from '../newsStore';
+import { NEWS_CATEGORIES, OPINION_MIN, indexColor, loadOpinion, raoulIndex, saveOpinion, writeMessage, type NewsAi } from '../newsAi';
 import { Modal } from './Modal';
 
 const RANGES = [{ k: '1', l: 'Ultime 24 ore', d: 1 }, { k: '3', l: 'Ultimi 3 giorni', d: 3 }, { k: '7', l: 'Ultimi 7 giorni', d: 7 }, { k: '30', l: 'Ultimi 30 giorni', d: 30 }];
@@ -12,8 +10,14 @@ const LANG: Record<string, string> = { it: 'Italiano', en: 'Inglese', zh: 'Cines
 const SENT_CLASS: Record<string, string> = { Fattuale: 'sent-fact', Hype: 'sent-hype', Critico: 'sent-crit', Allarmistico: 'sent-alarm' };
 const fmt = (iso: string) => new Date(iso).toLocaleString('it-IT', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 const fmtDay = (iso: string) => new Date(iso).toLocaleDateString('it-IT', { weekday: 'short', day: 'numeric', month: 'short' });
-const BATCH = 15;
-const GAP_MS = 7000; // ~8 richieste al minuto: sotto i limiti del free tier di Gemini
+const PAGE = 24;
+/** Prossimo giro del job (04:30, 11:30 e 17:30 UTC), in ora locale. */
+const catsOf = (n: NewsItem) => (n.ai?.categories?.length ? n.ai.categories : n.kwCategories?.length ? n.kwCategories : ['Nuove capabilities']);
+function nextRun(): string {
+  const d = new Date(); d.setUTCMinutes(30, 0, 0);
+  while (![4, 11, 17].includes(d.getUTCHours()) || d.getTime() <= Date.now()) d.setTime(d.getTime() + 3600e3);
+  return d.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
+}
 
 function IndexBadge({ v, big }: { v: number; big?: boolean }) {
   return <span className={`rindex ${big ? 'rindex-big' : ''}`} style={{ background: indexColor(v) }} title="Raoul Index (formula provvisoria)">{v}</span>;
@@ -22,58 +26,36 @@ function IndexBadge({ v, big }: { v: number; big?: boolean }) {
 interface Props { items: PromptTemplate[]; isAdmin: boolean; live: boolean; notify: (m: string) => void; onCreateContent: (n: NewsItem, ai?: NewsAi) => void }
 
 export function NewsDashboard({ items: catalog, isAdmin, live, notify, onCreateContent }: Props) {
-  const [data, setData] = useState<NewsFile | null | undefined>(undefined);
+  const [data, setData] = useState<NewsFile | null | undefined>(() => cachedNews() ?? undefined);
   const [err, setErr] = useState('');
-  const [ai, setAi] = useState<Map<string, NewsAi>>(new Map());
   const [q, setQ] = useState('');
   const [cat, setCat] = useState('');
   const [src, setSrc] = useState('');
   const [range, setRange] = useState('7');
   const [minIdx, setMinIdx] = useState('0');
   const [entity, setEntity] = useState('');
+  const [page, setPage] = useState(1);
   const [open, setOpen] = useState<NewsItem | null>(null);
-  const [progress, setProgress] = useState<{ done: number; total: number; note?: string } | null>(null);
-  const running = useRef(false);
 
-  useEffect(() => { loadNews().then(setData).catch((e) => { setErr(String(e?.message || e)); setData(null); }); }, []);
-  useEffect(() => (live ? subscribeAi(setAi, (e) => notify(`Arricchimento non disponibile: ${e.message}`)) : undefined), [live, notify]);
+  useEffect(() => { loadNews().then((d) => setData(d)).catch((e) => { setErr(String(e?.message || e)); setData((x) => x ?? null); }); }, []);
+  useEffect(() => setPage(1), [q, cat, src, range, minIdx, entity]);
 
   const items = useMemo(() => data?.items ?? [], [data]);
+  const ai = useMemo(() => new Map(items.filter((n) => n.ai?.titleIt).map((n) => [n.id, n.ai as NewsAi])), [items]);
   const idx = useMemo(() => new Map(items.map((n) => [n.id, raoulIndex(n, ai.get(n.id))])), [items, ai]);
-
-  // Arricchimento in italiano delle notizie nuove (solo admin: usa la sua chiave Gemini). Dalla più recente.
-  const todo = useMemo(() => items.filter((n) => !ai.has(n.id)), [items, ai]);
-  useEffect(() => {
-    if (!live || !isAdmin || !todo.length || running.current) return;
-    running.current = true;
-    const queue = [...todo];
-    const total = queue.length;
-    let done = 0, fails = 0;
-    (async () => {
-      while (queue.length) {
-        const batch = queue.splice(0, BATCH);
-        setProgress({ done, total });
-        try { done += await enrichBatch(batch, catalog); fails = 0; } catch (e) {
-          fails++;
-          if (e instanceof RateLimited) { setProgress({ done, total, note: 'limite di Gemini raggiunto, riprovo tra un minuto' }); queue.unshift(...batch); await new Promise((r) => setTimeout(r, 60000)); }
-          if (fails >= 3) { setProgress({ done, total, note: `interrotto (${e instanceof Error ? e.message : e}), riprende alla prossima apertura` }); running.current = false; return; }
-        }
-        await new Promise((r) => setTimeout(r, GAP_MS));
-      }
-      setProgress(null);
-      running.current = false;
-    })();
-  }, [live, isAdmin, todo, catalog]);
+  const enr = data?.enrichment;
+  const pendingNote = enr?.error ? `Non ancora tradotta: ${enr.error}.` : `Non ancora tradotta: arriva con il prossimo giro (${nextRun()}).`;
 
   const srcs = useMemo(() => [...new Set(items.map((x) => x.source))].sort(), [items]);
   const visible = useMemo(() => {
     const since = Date.now() - (RANGES.find((r) => r.k === range)?.d ?? 7) * 864e5;
-    const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+    const norm = (t: string) => t.toLowerCase().replace(/[\u2010-\u2015]/g, '-');
+    const words = norm(q).split(/\s+/).filter(Boolean);
     return items.filter((x) => {
       const a = ai.get(x.id);
-      return Date.parse(x.date) >= since && (!cat || a?.categories.includes(cat)) && (!src || x.source === src)
+      return Date.parse(x.date) >= since && (!cat || catsOf(x).includes(cat)) && (!src || x.source === src)
         && (idx.get(x.id) ?? 0) >= Number(minIdx) && (!entity || a?.entities.some((e) => e.name === entity))
-        && words.every((w) => `${a?.titleIt ?? ''} ${a?.summary ?? ''} ${x.title} ${x.excerpt} ${x.source}`.toLowerCase().includes(w));
+        && words.every((w) => norm(`${a?.titleIt ?? ''} ${a?.summary ?? ''} ${x.title} ${x.excerpt} ${x.source}`).includes(w));
     });
   }, [items, ai, idx, q, cat, src, range, minIdx, entity]);
 
@@ -82,7 +64,8 @@ export function NewsDashboard({ items: catalog, isAdmin, live, notify, onCreateC
   if (!data) return <p className="lead">{err ? `Notizie non disponibili (${err}).` : 'La prima raccolta non è ancora avvenuta.'}</p>;
   return <>
     <p className="lead">Aggiornato {fmt(data.updatedAt)} · {data.sources} fonti attive · raccolta ogni giorno alle 23:30 di New York (05:30 in Italia). Storico: 30 giorni.</p>
-    {progress && <p className="news-progress">Traduzione e classificazione in italiano: {progress.done} di {progress.total}{progress.note ? `, ${progress.note}` : '…'}</p>}
+    {enr && enr.pending > 0 && <p className={`news-progress ${enr.error ? 'warn' : ''}`}>{enr.pending} notizie in attesa di traduzione e classificazione. {enr.error ? `Ultimo errore: ${enr.error}.` : ''} Prossimo giro alle {nextRun()}.</p>}
+    {!enr && <p className="news-progress">Traduzione e classificazione in italiano: in attesa del primo giro del job.</p>}
     <div className="filters news-filters">
       <input className="news-search" type="search" placeholder="Cerca nelle notizie" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Cerca nelle notizie" />
       <select value={range} onChange={(e) => setRange(e.target.value)} aria-label="Periodo">{RANGES.map((r) => <option key={r.k} value={r.k}>{r.l}</option>)}</select>
@@ -94,13 +77,13 @@ export function NewsDashboard({ items: catalog, isAdmin, live, notify, onCreateC
     <p className="result-count">{visible.length} notizie</p>
     {visible.length === 0 ? <p className="empty">Nessuna notizia per questi filtri.</p> : (
       <div className="grid news-grid">
-        {visible.map((x) => {
+        {visible.slice(0, page * PAGE).map((x) => {
           const a = ai.get(x.id);
           const v = idx.get(x.id) ?? 0;
           return (
             <article key={x.id} className="card news-card">
               <div className="card-top">
-                {(a?.categories.length ? a.categories : [x.category]).map((c) => <span key={c} className="badge badge-type">{c}</span>)}
+                {catsOf(x).map((c) => <span key={c} className="badge badge-type">{c}</span>)}
                 <span className="spacer" />
                 {(x.coverage ?? 1) > 1 && <span className="meta">{x.coverage} fonti</span>}
                 <time className="meta" dateTime={x.date}>{fmtDay(x.date)}</time>
@@ -122,9 +105,10 @@ export function NewsDashboard({ items: catalog, isAdmin, live, notify, onCreateC
         })}
       </div>
     )}
+    {visible.length > page * PAGE && <div className="more"><button className="btn btn-ghost" onClick={() => setPage(page + 1)}>Mostra altre {Math.min(PAGE, visible.length - page * PAGE)} notizie</button></div>}
     {failed.length > 0 && <details className="news-report"><summary>{failed.length} feed non raggiunti all'ultimo giro</summary>
       <ul>{failed.map((f) => <li key={f.feed}>{f.source}: {f.feed} ({f.error})</li>)}</ul></details>}
-    {open && <Detail n={open} ai={ai.get(open.id)} all={items} aiMap={ai} index={idx.get(open.id) ?? 0} catalog={catalog} isAdmin={isAdmin} live={live} notify={notify}
+    {open && <Detail n={open} ai={ai.get(open.id)} all={items} aiMap={ai} index={idx.get(open.id) ?? 0} catalog={catalog} isAdmin={isAdmin} live={live} notify={notify} pendingNote={pendingNote}
       onClose={() => setOpen(null)} onOpen={setOpen} onEntity={(e) => { setEntity(e); setRange('30'); setOpen(null); }} onCreate={() => { onCreateContent(open, ai.get(open.id)); setOpen(null); }} />}
   </>;
 }
@@ -140,8 +124,8 @@ function related(n: NewsItem, all: NewsItem[], ai: Map<string, NewsAi>): NewsIte
   return [...same, ...scored].slice(0, 3);
 }
 
-function Detail({ n, ai, all, aiMap, index, catalog, isAdmin, live, notify, onClose, onOpen, onEntity, onCreate }: {
-  n: NewsItem; ai?: NewsAi; all: NewsItem[]; aiMap: Map<string, NewsAi>; index: number; catalog: PromptTemplate[]; isAdmin: boolean; live: boolean; notify: (m: string) => void;
+function Detail({ n, ai, all, aiMap, index, catalog, isAdmin, live, notify, pendingNote, onClose, onOpen, onEntity, onCreate }: {
+  n: NewsItem; ai?: NewsAi; pendingNote: string; all: NewsItem[]; aiMap: Map<string, NewsAi>; index: number; catalog: PromptTemplate[]; isAdmin: boolean; live: boolean; notify: (m: string) => void;
   onClose: () => void; onOpen: (n: NewsItem) => void; onEntity: (e: string) => void; onCreate: () => void;
 }) {
   const [op, setOp] = useState('');
@@ -179,9 +163,9 @@ function Detail({ n, ai, all, aiMap, index, catalog, isAdmin, live, notify, onCl
         {ai?.titleIt && ai.titleIt !== n.title && <p className="meta">Titolo originale: {n.title}</p>}
         <p>{ai?.summary || n.excerpt || 'Riassunto non disponibile.'}</p>
         <dl className="detail-meta">
-          <div><dt>Categorie</dt><dd>{ai?.categories.length ? ai.categories.map((c) => <span key={c} className="badge badge-type">{c}</span>) : <span className="meta">in elaborazione</span>}</dd></div>
+          <div><dt>Categorie</dt><dd>{catsOf(n).map((c) => <span key={c} className="badge badge-type">{c}</span>)}{!ai && <span className="meta">(per parole chiave)</span>}</dd></div>
           <div><dt>Copertura</dt><dd>{(n.coverage ?? 1) > 1 ? `Ripresa da ${n.coverage} fonti nelle ultime 24 ore` : 'Solo questa fonte nelle ultime 24 ore'}</dd></div>
-          <div><dt>Tono</dt><dd>{ai ? <span className={`sent ${SENT_CLASS[ai.sentiment] ?? ''}`}>{ai.sentiment}</span> : <span className="meta">in elaborazione</span>}</dd></div>
+          <div><dt>Tono</dt><dd>{ai ? <span className={`sent ${SENT_CLASS[ai.sentiment] ?? ''}`}>{ai.sentiment}</span> : <span className="meta">{pendingNote}</span>}</dd></div>
           <div><dt>Pubblicata</dt><dd>{fmt(n.date)}</dd></div>
           <div><dt>Lettura</dt><dd>{n.readMin ? `${n.readMin} min` : 'n.d.'}</dd></div>
           <div><dt>Lingua originale</dt><dd>{LANG[n.lang ?? ''] ?? (n.lang || 'n.d.')}</dd></div>
@@ -192,10 +176,11 @@ function Detail({ n, ai, all, aiMap, index, catalog, isAdmin, live, notify, onCl
 
       <section className="detail-area">
         <h3 className="detail-area-title">2 · Intelligenza</h3>
+        {!ai && <p className="meta warn">{pendingNote}</p>}
         <h4 className="detail-sub">Punti chiave</h4>
-        {ai?.tldr.length ? <ul className="tldr">{ai.tldr.map((t) => <li key={t}>{t}</li>)}</ul> : <p className="meta">In elaborazione.</p>}
+        {ai?.tldr.length ? <ul className="tldr">{ai.tldr.map((t) => <li key={t}>{t}</li>)}</ul> : <p className="meta">{pendingNote}</p>}
         <h4 className="detail-sub">Entità e tag</h4>
-        {ai?.entities.length ? <div className="tags">{ai.entities.map((e) => <button key={e.name} className="tag" title={`${e.type}: filtra lo storico`} onClick={() => onEntity(e.name)}>{e.name} <span className="ent-type">{e.type}</span></button>)}</div> : <p className="meta">In elaborazione.</p>}
+        {ai?.entities.length ? <div className="tags">{ai.entities.map((e) => <button key={e.name} className="tag" title={`${e.type}: filtra lo storico`} onClick={() => onEntity(e.name)}>{e.name} <span className="ent-type">{e.type}</span></button>)}</div> : <p className="meta">{pendingNote}</p>}
         <h4 className="detail-sub">Notizie correlate</h4>
         {rel.length ? <ul className="related">{rel.map((r) => <li key={r.id}><button className="link-btn" onClick={() => onOpen(r)}>{aiMap.get(r.id)?.titleIt || r.title}</button> <span className="meta">· {r.source}, {fmtDay(r.date)}</span></li>)}</ul>
           : <p className="meta">Nessun altro articolo sullo stesso evento.</p>}

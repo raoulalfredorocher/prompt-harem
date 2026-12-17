@@ -41,7 +41,7 @@ async function sourcesFromRepo() {
 const ENT = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', hellip: '…', mdash: '—', ndash: '–', rsquo: '’', lsquo: '‘', rdquo: '”', ldquo: '“', egrave: 'è', eacute: 'é', agrave: 'à', ograve: 'ò', ugrave: 'ù', igrave: 'ì' };
 const decode = (s) => s.replace(/&(#x?[0-9a-f]+|\w+);/gi, (m, e) => e[0] === '#' ? String.fromCodePoint(e[1].toLowerCase() === 'x' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10)) : (ENT[e.toLowerCase()] ?? m));
 const unCdata = (s) => s.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1');
-const text = (s) => decode(unCdata(s || '').replace(/<!\[CDATA\[|\]\]>/g, '')).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+const text = (s) => decode(unCdata(s || '').replace(/<!\[CDATA\[|\]\]>/g, '')).replace(/<[^>]+>/g, ' ').replace(/[\u2010\u2011\u2012]/g, '-').replace(/\s+/g, ' ').trim();
 function tag(xml, names) {
   for (const n of names) {
     const m = xml.match(new RegExp(`<${n}(?:\\s[^>]*)?>([\\s\\S]*?)</${n}>`, 'i'));
@@ -153,6 +153,21 @@ export function cluster(items) {
   return items;
 }
 
+/* ---------- categorie per parole chiave: ogni notizia ne ha almeno una anche prima della classificazione AI ---------- */
+const KW = [
+  ['Claude', /\bclaude\b|anthropic/i],
+  ['GPT', /\bgpt|chatgpt|openai|\bcodex\b|\bsora\b/i],
+  ['Cina', /deepseek|qwen|alibaba|baidu|\bernie\b|moonshot|\bkimi\b|minimax|zhipu|\bglm\b|bytedance|tencent|hunyuan|huawei|\bchin(a|ese)\b|\bcin(a|ese)\b/i],
+  ['Modelli', /\b(new model|modello|models?\b.*\b(release|launch)|introducing|open[- ]weights?|gpt-\d|llama \d|gemini \d|claude \w+ \d|benchmark|checkpoint)\b/i],
+  ['Governo e Sicurezza', /secur|sicurezza|ai act|regulat|normativ|\blaw|lawsuit|\bftc\b|attack|attacc|jailbreak|prompt injection|safety|ethic|etica|policy|governance|privacy|vulnerab|cyber|monitor/i],
+  ['Business', /funding|raises|\$\d|billion|miliard|acqui|revenue|ricavi|\bipo\b|valuation|partnership|accordo|investor|investiment|startup|earnings|pricing|prezz/i],
+  ['Nuove capabilities', /\bagent|agenti|can now|now (lets|can)|feature|funzionalit|\btool|\bapi\b|capabilit|launch|lancia|rilascia/i]
+];
+export function keywordCategories(t) {
+  const out = KW.filter(([, re]) => re.test(t)).map(([c]) => c).slice(0, 3);
+  return out.length ? out : ['Nuove capabilities'];
+}
+
 /* ---------- utilità ---------- */
 function normUrl(u) {
   try {
@@ -224,8 +239,8 @@ async function main() {
     report.push({ source: 'X via Apify', feed: 'apify', ok: true, found: apify.items.length, added: n });
   }
 
-  const items = cluster([...seen.values()].filter((i) => Date.parse(i.date) >= since).sort((a, b) => b.date.localeCompare(a.date)).slice(0, MAX_ITEMS))
-    .map((i) => ({ ...i, lang: i.lang || detectLang(`${i.title} ${i.excerpt}`) }));
+  const items = cluster([...seen.values()].map((i) => ({ ...i, title: i.title.replace(/[\u2010\u2011\u2012]/g, '-') })).filter((i) => Date.parse(i.date) >= since).sort((a, b) => b.date.localeCompare(a.date)).slice(0, MAX_ITEMS))
+    .map((i) => ({ ...i, lang: i.lang || detectLang(`${i.title} ${i.excerpt}`), kwCategories: keywordCategories(`${i.title} ${i.excerpt}`) }));
   const out = { updatedAt: new Date(now).toISOString(), origin, sources: sources.length, added, apifySpentUsd: apify?.spent ?? null, items, report };
   await writeFile(OUT, JSON.stringify(out, null, 1));
   for (const r of report) console.log(`${r.ok ? '✓' : '✗'} ${r.source} — ${r.feed} ${r.ok ? `(${r.found} letti, ${r.added} nuovi)` : r.error}`);

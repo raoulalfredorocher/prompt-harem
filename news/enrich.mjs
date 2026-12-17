@@ -8,7 +8,7 @@ const KEY = process.env.GEMINI_API_KEY;
 const PROJECT = 'prompt-harem';
 const WEB_KEY = 'AIzaSyCM5AV8YP_No7799gFdV1uDxZZNtjbvVR0'; // chiave web pubblica, solo per leggere newsAi già elaborate
 const BASE = 'https://generativelanguage.googleapis.com/v1beta';
-const BATCH = 20;
+const BATCH = 10;
 const GAP_MS = 6500;
 const BUDGET_MS = 25 * 60e3;
 export const CATEGORIES = ['Modelli', 'Governo e Sicurezza', 'Business', 'Nuove capabilities', 'Claude', 'GPT', 'Cina'];
@@ -49,7 +49,7 @@ async function generate(model, prompt) {
   for (let attempt = 0; ; attempt++) {
     const r = await fetch(`${BASE}/models/${model}:generateContent`, {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': KEY },
-      body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0.2, responseMimeType: 'application/json' } }),
+      body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0.2, responseMimeType: 'application/json', maxOutputTokens: 16384 } }),
       signal: AbortSignal.timeout(120000)
     });
     if (r.ok) { const d = await r.json(); return (d.candidates?.[0]?.content?.parts ?? []).map((p) => p.text ?? '').join(''); }
@@ -60,8 +60,8 @@ async function generate(model, prompt) {
       console.log(`429, attendo ${Math.round(wait / 1000)} s`);
       await sleep(wait); continue;
     }
-    if (r.status >= 500 && attempt < 3) { await sleep(5000 * (attempt + 1)); continue; }
-    throw new Error(`Gemini HTTP ${r.status}: ${body.slice(0, 200)}`);
+    if (r.status >= 500 && attempt < 5) { await sleep(15000 * (attempt + 1)); continue; }
+    throw new Error(`Gemini HTTP ${r.status}: ${body.match(/"message":\s*"([^"]{0,120})/)?.[1] ?? 'errore'}`);
   }
 }
 

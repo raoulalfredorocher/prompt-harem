@@ -62,6 +62,21 @@ export default function App() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [view, setView] = useState<'catalog' | 'guide' | 'news'>('catalog');
   const [newMenu, setNewMenu] = useState(false);
+  const newMenuRef = useRef<HTMLDivElement>(null);
+  const accountMenuRef = useRef<HTMLDivElement>(null);
+  // I menu a tendina si chiudono cliccando fuori o con Esc.
+  useEffect(() => {
+    const onDown = (e: MouseEvent | TouchEvent) => {
+      const t = e.target as Node;
+      if (!newMenuRef.current?.contains(t)) setNewMenu(false);
+      if (!accountMenuRef.current?.contains(t)) setMenuOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { setNewMenu(false); setMenuOpen(false); } };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('touchstart', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('touchstart', onDown); document.removeEventListener('keydown', onKey); };
+  }, []);
   const [jsonOpen, setJsonOpen] = useState(false);
   const [connectorOpen, setConnectorOpen] = useState(false);
   const [exportId, setExportId] = useState<string | null>(null);
@@ -424,14 +439,14 @@ export default function App() {
   return (
     <div className="app">
       <header className="topbar">
-        <Logo />
+        <button className="logo-btn" onClick={() => { setView('catalog'); setNewMenu(false); setMenuOpen(false); window.scrollTo({ top: 0 }); }} aria-label="Torna alla home"><Logo /></button>
         <nav className="nav-tabs" aria-label="Sezioni">
           <button aria-current={view === 'catalog' ? 'page' : undefined} onClick={() => setView('catalog')}>Catalogo</button>
           <button aria-current={view === 'guide' ? 'page' : undefined} onClick={() => setView('guide')}>Prompt engineering</button>
           <button aria-current={view === 'news' ? 'page' : undefined} onClick={() => setView('news')}>Raoul News AI 24</button>
         </nav>
         <div className="topbar-actions">
-          {canEdit && <div className="menu-wrap">
+          {canEdit && <div className="menu-wrap" ref={newMenuRef}>
             <button className="btn btn-primary" onClick={() => setNewMenu(!newMenu)} aria-expanded={newMenu} aria-haspopup="menu">
               <span aria-hidden>＋</span> Nuovo template <span aria-hidden>▾</span>
             </button>
@@ -442,7 +457,7 @@ export default function App() {
               </div>
             )}
           </div>}
-          <div className="menu-wrap">
+          <div className="menu-wrap" ref={accountMenuRef}>
             <button className="avatar" onClick={() => setMenuOpen(!menuOpen)} aria-label="Menu account" aria-expanded={menuOpen}>
               {user.photoURL ? <img src={user.photoURL} alt="" referrerPolicy="no-referrer" /> : (user.displayName ?? '?')[0]}
             </button>

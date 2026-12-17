@@ -411,3 +411,4 @@ textarea.mono { font: 0.9rem/1.6 var(--font-mono); }
 .meta.warn { color: var(--cap-ink); }
 .gen-box a.btn { text-decoration: none; }
 .news-status { align-self: center; color: var(--muted, #8a8a8a); cursor: help; font-size: 1rem; padding: 0 4px; }
+.logo-btn { background: none; border: 0; padding: 0; cursor: pointer; color: inherit; font: inherit; text-align: left; }

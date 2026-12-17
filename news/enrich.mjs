@@ -111,8 +111,17 @@ async function main() {
   if (!KEY) {
     status.error = 'Chiave Gemini assente: aggiungi il secret GEMINI_API_KEY';
   } else if (todo.length) {
+    // Testo della capability e regole del Traduttore Linguistico dal catalogo (copia pubblica scritta dall'app); in mancanza, la copia nel repo.
     const cat = JSON.parse(await readFile(here('../seed/news-catalog.json'), 'utf8'));
-    const tpl = cat.items.find((t) => t.id === 'news-capability-arricchimento').body;
+    let tpl = cat.items.find((t) => t.id === 'news-capability-arricchimento').body;
+    let rules = TRANSLATION_RULES;
+    try {
+      const r = await fetch(`https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(default)/documents/public/newsPrompts?key=${WEB_KEY}`);
+      const f = r.ok ? (await r.json()).fields ?? {} : {};
+      if (f.capability?.stringValue) { tpl = f.capability.stringValue; status.prompt = 'catalogo'; } else status.prompt = 'copia nel repo';
+      if (f.translationRules?.stringValue) rules = f.translationRules.stringValue;
+    } catch { status.prompt = 'copia nel repo'; }
+    console.log(`Prompt di arricchimento: ${status.prompt}`);
     try {
       const model = await pickModel();
       console.log(`Modello: ${model}. Da elaborare: ${todo.length}`);
@@ -120,7 +129,7 @@ async function main() {
         if (Date.now() - t0 > BUDGET_MS) { status.error = 'tempo massimo del giro raggiunto, riprende al prossimo'; break; }
         const batch = todo.slice(k, k + BATCH);
         const input = batch.map((n) => ({ id: n.id, title: n.title, excerpt: n.excerpt.slice(0, 600), source: n.source, lang: n.lang ?? '' }));
-        const prompt = tpl.replace('{{regole_traduzione}}', TRANSLATION_RULES).replace('{{notizie}}', JSON.stringify(input, null, 1));
+        const prompt = tpl.replace('{{regole_traduzione}}', rules).replace('{{notizie}}', JSON.stringify(input, null, 1));
         try {
           const raw = await generate(model, prompt);
           let arr = JSON.parse(raw.replace(/^```(?:json)?|```$/g, ''));

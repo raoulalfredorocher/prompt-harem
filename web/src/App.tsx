@@ -21,7 +21,7 @@ import { ConnectorModal } from './components/ConnectorModal';
 import { getExportId, syncExport } from './mcpExport';
 import { detectRole, type Role } from './users';
 import { AdminModal } from './components/AdminModal';
-import { seedNewsCatalog } from './newsAi';
+import { publishNewsPrompts, seedNewsCatalog } from './newsAi';
 
 function blankTemplate(): PromptTemplate {
   const now = Date.now();
@@ -119,7 +119,13 @@ export default function App() {
     newsSeeded.current = true;
     seedNewsCatalog(items, savePrompt, saveAsNewVersion)
       .then((n) => n && notify(`Catalogo: ${n} elementi di Raoul News AI 24 aggiunti`))
-      .catch((e) => notify(`Catalogo notizie non aggiornato: ${e instanceof Error ? e.message : e}`));
+      .catch((e) => { newsSeeded.current = false; notify(`Catalogo notizie non aggiornato: ${e instanceof Error ? e.message : e}`); });
+  }, [loaded, demo, isAdmin, items, notify]);
+  // Il job notturno legge da qui la capability di arricchimento e le regole del Traduttore Linguistico.
+  useEffect(() => {
+    if (!loaded || demo || !isAdmin) return;
+    const t = setTimeout(() => publishNewsPrompts(items).catch((e) => notify(`Prompt delle notizie non pubblicati per il job: ${e instanceof Error ? e.message : e}`)), 2000);
+    return () => clearTimeout(t);
   }, [loaded, demo, isAdmin, items, notify]);
 
   // Connettore Claude: mantiene allineata la copia del catalogo letta dal server MCP (solo admin).

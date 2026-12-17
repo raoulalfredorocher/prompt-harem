@@ -98,6 +98,12 @@ service cloud.firestore {
         && request.resource.data.text.size() >= 150 && request.resource.data.text.size() <= 10000;
     }
 
+    // Prompt usati dal job notturno delle notizie (capability di arricchimento, regole di traduzione): li scrive l'app dell'admin.
+    match /public/{id} {
+      allow read: if true;
+      allow write: if isOwner() && id == 'newsPrompts';
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

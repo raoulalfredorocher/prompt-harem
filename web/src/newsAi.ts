@@ -143,18 +143,36 @@ export function raoulIndex(n: NewsItem, ai?: NewsAi): number {
 export const indexColor = (v: number) => `hsl(${Math.round((v - 1) * 1.2)}, 62%, 42%)`;
 
 /* ---------- Agente, capability e template di Raoul News AI 24 nel catalogo (creati dall'app, solo admin) ---------- */
+/** Crea a ogni apertura gli elementi mancanti; con una versione nuova aggiorna quelli esistenti salvando la precedente nello storico. */
 export async function seedNewsCatalog(existing: PromptTemplate[], save: (p: PromptTemplate) => Promise<void>, saveVersion: (prev: PromptTemplate, next: PromptTemplate, note: string) => Promise<void>): Promise<number> {
   const flag = doc(db, 'config', 'news');
   const v = Number((await getDoc(flag)).data()?.catalogVersion) || 0;
-  if (v >= CATALOG.version) return 0;
   let n = 0;
   for (const s of CATALOG.items) {
     const now = Date.now();
     const next = normalizeTemplate(s.id, { ...s, favorite: false, usageCount: 0, createdAt: now, updatedAt: now });
     const prev = existing.find((p) => p.id === s.id);
     if (!prev) { await save(next); n++; }
-    else if (v > 0 && prev.body !== next.body) { await saveVersion(prev, { ...next, createdAt: prev.createdAt, usageCount: prev.usageCount, favorite: prev.favorite }, `Aggiornamento automatico v${CATALOG.version}`); n++; }
+    else if (v > 0 && v < CATALOG.version && prev.body !== next.body) { await saveVersion(prev, { ...next, createdAt: prev.createdAt, usageCount: prev.usageCount, favorite: prev.favorite }, `Aggiornamento automatico v${CATALOG.version}`); n++; }
   }
-  await setDoc(flag, { catalogVersion: CATALOG.version }, { merge: true });
+  if (v < CATALOG.version) await setDoc(flag, { catalogVersion: CATALOG.version }, { merge: true });
   return n;
+}
+
+/** Copia pubblica dei prompt usati dal job notturno (public/newsPrompts): così il job usa il testo del catalogo, anche dopo le modifiche di Raoul. */
+let lastPublished = '';
+export async function publishNewsPrompts(items: PromptTemplate[]): Promise<boolean> {
+  const body = (id: string) => items.find((p) => p.id === id)?.body ?? '';
+  const data = {
+    capability: body('news-capability-arricchimento'), whatsapp: body('news-template-whatsapp'), email: body('news-template-email'),
+    translationRules: translationRules(items), translatorTitle: items.find((p) => /traduttore/i.test(p.title))?.title ?? ''
+  };
+  if (!data.capability) return false;
+  const json = JSON.stringify(data);
+  if (json === lastPublished) return false;
+  const cur = (await getDoc(doc(db, 'public', 'newsPrompts'))).data();
+  if (cur && JSON.stringify({ capability: cur.capability, whatsapp: cur.whatsapp, email: cur.email, translationRules: cur.translationRules, translatorTitle: cur.translatorTitle }) === json) { lastPublished = json; return false; }
+  await setDoc(doc(db, 'public', 'newsPrompts'), { ...data, updatedAt: Date.now() });
+  lastPublished = json;
+  return true;
 }

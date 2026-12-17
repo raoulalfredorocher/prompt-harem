@@ -5,10 +5,10 @@ import { Modal } from './Modal';
 // Oltre questa lunghezza (URL codificato) il prefill via ?q= non è affidabile: si ripiega sugli appunti.
 const MAX_URL = 7000;
 
-export function UseModal({ p, onClose, onCopied, onOpened }: {
-  p: PromptTemplate; onClose: () => void; onCopied: (text: string) => void; onOpened: (text: string, prefilled: boolean) => void;
+export function UseModal({ p, initialValues, onClose, onCopied, onOpened }: {
+  p: PromptTemplate; initialValues?: Record<string, string>; onClose: () => void; onCopied: (text: string) => void; onOpened: (text: string, prefilled: boolean) => void;
 }) {
-  const [values, setValues] = useState<Record<string, string>>({});
+  const [values, setValues] = useState<Record<string, string>>(initialValues ?? {});
   const { text, missing } = useMemo(() => renderPrompt(p, values), [p, values]);
 
   return (

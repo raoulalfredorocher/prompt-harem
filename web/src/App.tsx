@@ -17,6 +17,7 @@ import { UseModal } from './components/UseModal';
 import { Modal } from './components/Modal';
 import { Guide } from './components/Guide';
 import { ConnectorModal } from './components/ConnectorModal';
+import { Privacy } from './components/Privacy';
 import { getExportId, syncExport } from './mcpExport';
 
 function blankTemplate(): PromptTemplate {
@@ -51,10 +52,11 @@ export default function App() {
 
   const [editing, setEditing] = useState<{ p: PromptTemplate; isNew: boolean } | null>(null);
   const [using, setUsing] = useState<PromptTemplate | null>(null);
+  const [usingValues, setUsingValues] = useState<Record<string, string> | undefined>();
   const [history, setHistory] = useState<PromptTemplate | null>(null);
   const [toast, setToast] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
-  const [view, setView] = useState<'catalog' | 'guide'>('catalog');
+  const [view, setView] = useState<'catalog' | 'guide' | 'privacy'>('catalog');
   const [newMenu, setNewMenu] = useState(false);
   const [jsonOpen, setJsonOpen] = useState(false);
   const [connectorOpen, setConnectorOpen] = useState(false);
@@ -353,6 +355,7 @@ export default function App() {
         <nav className="nav-tabs" aria-label="Sezioni">
           <button aria-current={view === 'catalog' ? 'page' : undefined} onClick={() => setView('catalog')}>Catalogo</button>
           <button aria-current={view === 'guide' ? 'page' : undefined} onClick={() => setView('guide')}>Prompt engineering</button>
+          <button aria-current={view === 'privacy' ? 'page' : undefined} onClick={() => setView('privacy')}>Privacy</button>
         </nav>
         <div className="topbar-actions">
           <div className="menu-wrap">
@@ -387,7 +390,9 @@ export default function App() {
         </div>
       </header>
 
-      {view === 'guide' ? <Guide items={items} onOpen={setUsing} /> : <>
+      {view === 'privacy' && <Privacy items={items} notify={notify} onOpenTemplate={(p, v) => { setUsingValues(v); setUsing(p); }} />}
+      {view === 'guide' && <Guide items={items} onOpen={setUsing} />}
+      {view === 'catalog' && <>
       <section className="search-hero">
         <div className="search-box">
           <svg className="search-icon" viewBox="0 0 24 24" aria-hidden><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
@@ -527,10 +532,11 @@ export default function App() {
         </Modal>
       )}
       {history && <HistoryModal p={items.find((x) => x.id === history.id) ?? history} onRestore={restoreVersion} onClose={() => setHistory(null)} />}
-      {using && <UseModal p={using} onClose={() => setUsing(null)} onCopied={(text) => { copy(text, using); setUsing(null); }} onOpened={(_text, prefilled) => {
+      {using && <UseModal key={using.id} p={using} initialValues={usingValues} onClose={() => { setUsing(null); setUsingValues(undefined); }} onCopied={(text) => { copy(text, using); setUsing(null); setUsingValues(undefined); }} onOpened={(_text, prefilled) => {
         bumpUsage(using.id).catch(() => undefined);
         notify(prefilled ? 'Prompt aperto in Claude (copiato anche negli appunti)' : 'Prompt lungo: incolla in Claude con Cmd+V');
         setUsing(null);
+        setUsingValues(undefined);
       }} />}
       {toast && <div className="toast" role="status">{toast}</div>}
     </div>

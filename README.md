@@ -51,6 +51,20 @@ Client che non permettono header personalizzati (es. connettori personalizzati d
 
 A2A non è previsto: serve a far collaborare agenti su task, mentre qui il bisogno è leggere un catalogo. REST e MCP coprono entrambi i casi d'uso.
 
+## Privacy: anonimizzazione e pseudonimizzazione
+
+Scheda **Privacy** della web app. Tutto avviene nel browser (`shared/pii.ts`): nessuna chiamata di rete, niente Firestore, niente Gemini.
+
+| Modalità | Sostituzione | Mappa | Uso |
+|---|---|---|---|
+| Pseudonimizza (default) | `[PERSONA_1]`, `[EMAIL_1]`, coerenti nel testo e tra sessioni | `localStorage` del dispositivo, cancellata dopo 30 giorni senza uso | inviare a Claude e poi **Ripristinare** i valori reali nella risposta |
+| Anonimizza | `[PERSONA]`, `[EMAIL]` | nessuna | esempi, casi di studio, materiale didattico |
+
+- Riconoscimento: formati con cifra di controllo (codice fiscale, IBAN, P.IVA, carte con Luhn), email, telefoni, IP, targhe, indirizzi, date di nascita con contesto, aziende con forma giuridica, nomi da dizionario, titoli e formule di cortesia, firme. Cognomi e ragioni sociali citati da soli ereditano il segnaposto del valore completo.
+- Revisione manuale: clic su un'evidenziazione per escluderla, aggiunta di termini (anche ricordati sul dispositivo, utile per i nomi dei clienti), elenco "mai mascherare".
+- La capability "Rilevatore e mascheratore di PII" del catalogo usa la stessa tassonomia: il pulsante in fondo alla scheda ne prepara l'input JSON (`pre_detected`, `existing_tokens`) per un modello in perimetro fidato.
+- Non è esposta come tool MCP: il testo in chiaro transiterebbe sul Worker Cloudflare e arriverebbe a Claude prima del mascheramento.
+
 ## Sviluppo locale
 ```bash
 cd web && cp .env.example .env   # compila i valori

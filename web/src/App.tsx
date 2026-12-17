@@ -418,6 +418,7 @@ export default function App() {
       </header>
 
       {view === 'news' ? <News /> : view === 'guide' ? <Guide items={items} onOpen={setUsing} /> : <>
+      <h1 className="guide-title catalog-title">Catalogo</h1>
       <section className="search-hero">
         <div className="search-box">
           <svg className="search-icon" viewBox="0 0 24 24" aria-hidden><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>

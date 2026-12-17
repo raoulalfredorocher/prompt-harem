@@ -351,3 +351,9 @@ textarea.mono { font: 0.9rem/1.6 var(--font-mono); }
   .nav-tabs { overflow-x: auto; scrollbar-width: none; min-width: 0; max-width: 100%; }
   .nav-tabs button { flex: 0 0 auto; }
 }
+.catalog-title { margin: 24px 0 0; }
+.sources-table { max-height: 70vh; overflow: auto; }
+.sources-table th { position: sticky; top: 0; z-index: 1; white-space: nowrap; }
+.sources-table td { font-size: 0.88rem; }
+.sources-table td:nth-child(5) { word-break: break-word; min-width: 260px; }
+.sources-table a { color: var(--primary); }

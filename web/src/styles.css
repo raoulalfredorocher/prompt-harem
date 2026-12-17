@@ -357,3 +357,8 @@ textarea.mono { font: 0.9rem/1.6 var(--font-mono); }
 .sources-table td { font-size: 0.88rem; }
 .sources-table td:nth-child(5) { word-break: break-word; min-width: 260px; }
 .sources-table a { color: var(--primary); }
+.sources-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.row-actions { white-space: nowrap; }
+.source-form { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+@media (max-width: 640px) { .source-form { grid-template-columns: 1fr; } }
+.search-hero .filters { margin-top: 14px; }

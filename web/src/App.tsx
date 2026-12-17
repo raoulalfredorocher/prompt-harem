@@ -417,7 +417,7 @@ export default function App() {
         </div>
       </header>
 
-      {view === 'news' ? <News /> : view === 'guide' ? <Guide items={items} onOpen={setUsing} /> : <>
+      {view === 'news' ? <News live={!demo} notify={notify} /> : view === 'guide' ? <Guide items={items} onOpen={setUsing} /> : <>
       <h1 className="guide-title catalog-title">Catalogo</h1>
       <section className="search-hero">
         <div className="search-box">
@@ -431,21 +431,11 @@ export default function App() {
           />
           {searching && <span className="search-state">Cerco…</span>}
         </div>
-        <div className="type-tabs" role="tablist" aria-label="Tipo">
-          {[{ value: '', label: 'Tutti' }, ...TYPES].map((t) => (
-            <button
-              key={t.value}
-              role="tab"
-              aria-selected={(filters.type ?? '') === t.value}
-              className={`type-tab ${t.value ? `type-${t.value}` : ''}`}
-              onClick={() => setFilters({ ...filters, type: t.value || undefined })}
-            >
-              {t.label}
-              <span className="count">{t.value ? items.filter((p) => p.type === t.value).length : items.length}</span>
-            </button>
-          ))}
-        </div>
         <div className="filters">
+          <select value={filters.type ?? ''} onChange={(e) => setFilters({ ...filters, type: e.target.value || undefined })} aria-label="Tipologia">
+            <option value="">Tutte le tipologie ({items.length})</option>
+            {TYPES.map((t) => <option key={t.value} value={t.value}>{t.label} ({items.filter((p) => p.type === t.value).length})</option>)}
+          </select>
           <select value={filters.category ?? ''} onChange={(e) => setFilters({ ...filters, category: e.target.value || undefined })} aria-label="Categoria">
             <option value="">Tutte le categorie</option>
             {categories.map((c) => <option key={c}>{c}</option>)}
@@ -463,6 +453,9 @@ export default function App() {
             <input type="checkbox" checked={!!filters.favoritesOnly} onChange={(e) => setFilters({ ...filters, favoritesOnly: e.target.checked || undefined })} />
             Solo preferiti
           </label>
+          {(activeFilterCount > 0 || filters.type) && (
+            <button className="link-btn" onClick={() => setFilters({})}>Azzera filtri</button>
+          )}
           <span className="spacer" />
           <label className="sort">
             Ordina per
@@ -475,18 +468,6 @@ export default function App() {
             </select>
           </label>
         </div>
-        {allTags.length > 0 && (
-          <div className="tag-filter">
-            {allTags.slice(0, 24).map((t) => (
-              <button key={t} className={`tag ${filters.tags?.includes(t) ? 'tag-on' : ''}`} onClick={() => toggleTag(t)} aria-pressed={filters.tags?.includes(t)}>
-                #{t}
-              </button>
-            ))}
-            {activeFilterCount > 0 && (
-              <button className="link-btn" onClick={() => setFilters({ type: filters.type })}>Azzera filtri</button>
-            )}
-          </div>
-        )}
       </section>
 
       <main className="grid-wrap">

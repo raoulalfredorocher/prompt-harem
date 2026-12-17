@@ -29,7 +29,7 @@ service cloud.firestore {
 
     match /config/{id} {
       allow read: if isOwner();
-      allow write: if isOwner() && id == 'mcp';
+      allow write: if isOwner() && id in ['mcp', 'news'];
     }
 
     // Copia del catalogo per il connettore Claude: leggibile solo da chi conosce l'id segreto
@@ -41,6 +41,14 @@ service cloud.firestore {
         allow read: if eid.size() >= 32;
         allow write: if isOwner();
       }
+    }
+
+    // Fonti di Raoul News AI 24
+    match /newsSources/{id} {
+      allow read, delete: if isOwner();
+      allow create, update: if isOwner()
+        && request.resource.data.cells is list && request.resource.data.cells.size() == 8
+        && request.resource.data.order is number;
     }
 
     match /{document=**} {

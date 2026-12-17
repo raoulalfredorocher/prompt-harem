@@ -8,6 +8,24 @@ service cloud.firestore {
         && request.auth.token.email_verified == true;
     }
 
+    // Utenti autorizzati dall'admin: users/{email in minuscolo} con role 'reader' | 'editor'.
+    function signedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+    function myEmail() {
+      return request.auth.token.email.lower();
+    }
+    function member() {
+      return signedIn()
+        && exists(/databases/$(database)/documents/users/$(myEmail()));
+    }
+    function canRead() {
+      return isOwner() || member();
+    }
+    function canEdit() {
+      return isOwner() || (member() && get(/databases/$(database)/documents/users/$(myEmail())).data.role == 'editor');
+    }
+
     function validTemplate(d) {
       return d.title is string && d.title.size() > 0 && d.title.size() <= 200
         && d.body is string && d.body.size() > 0 && d.body.size() <= 100000
@@ -18,13 +36,24 @@ service cloud.firestore {
     }
 
     match /prompts/{id} {
-      allow read, delete: if isOwner();
-      allow create, update: if isOwner() && validTemplate(request.resource.data);
+      allow read: if canRead();
+      allow delete: if isOwner();
+      allow create, update: if canEdit() && validTemplate(request.resource.data);
 
       // Storico delle versioni precedenti (immutabile)
       match /versions/{v} {
-        allow read, create, delete: if isOwner();
+        allow read: if canRead();
+        allow create: if canEdit();
+        allow delete: if isOwner();
       }
+    }
+
+    match /users/{uid} {
+      allow read, delete: if isOwner();
+      allow create, update: if isOwner()
+        && request.resource.data.role in ['reader', 'editor']
+        && request.resource.data.name is string && request.resource.data.email == uid;
+      allow get: if signedIn() && myEmail() == uid;
     }
 
     match /config/{id} {
@@ -45,8 +74,9 @@ service cloud.firestore {
 
     // Fonti di Raoul News AI 24
     match /newsSources/{id} {
-      allow read, delete: if isOwner();
-      allow create, update: if isOwner()
+      allow read: if canRead();
+      allow delete: if isOwner();
+      allow create, update: if canEdit()
         && request.resource.data.cells is list && request.resource.data.cells.size() == 8
         && request.resource.data.order is number;
     }

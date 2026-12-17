@@ -5,7 +5,7 @@ import { Modal } from './Modal';
 
 interface Props {
   p: PromptTemplate;
-  onRestore: (v: VersionSnapshot) => Promise<void>;
+  onRestore?: (v: VersionSnapshot) => Promise<void>;
   onClose: () => void;
 }
 
@@ -37,7 +37,7 @@ export function HistoryModal({ p, onRestore, onClose }: Props) {
                 {v.note && <span className="history-note">{v.note}</span>}
                 <span className="spacer" />
                 <button className="btn btn-ghost" onClick={() => setOpen(open === v.versionId ? null : v.versionId)}>{open === v.versionId ? 'Nascondi' : 'Vedi'}</button>
-                <button className="btn btn-primary" disabled={busy} onClick={async () => { setBusy(true); await onRestore(v); }}>Ripristina</button>
+                {onRestore && <button className="btn btn-primary" disabled={busy} onClick={async () => { setBusy(true); await onRestore(v); }}>Ripristina</button>}
               </div>
               {open === v.versionId && <pre className="preview">{v.body}</pre>}
             </li>

@@ -19,6 +19,8 @@ import { Guide } from './components/Guide';
 import { News } from './components/News';
 import { ConnectorModal } from './components/ConnectorModal';
 import { getExportId, syncExport } from './mcpExport';
+import { detectRole, type Role } from './users';
+import { AdminModal } from './components/AdminModal';
 
 function blankTemplate(): PromptTemplate {
   const now = Date.now();
@@ -43,6 +45,8 @@ export default function App() {
   const [items, setItems] = useState<PromptTemplate[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [denied, setDenied] = useState(false);
+  const [role, setRole] = useState<Role | null | undefined>(undefined);
+  const [adminOpen, setAdminOpen] = useState(false);
 
   const [query, setQuery] = useState('');
   const [filters, setFilters] = useState<Filters>({});
@@ -86,9 +90,30 @@ export default function App() {
     return onAuthStateChanged(auth, setUser);
   }, [demo]);
 
-  // Connettore Claude: mantiene allineata la copia del catalogo letta dal server MCP.
+  // Ruolo dell'utente collegato (admin = proprietario; editor e lettori dal pannello Admin).
   useEffect(() => {
-    if (!user || demo) return;
+    if (demo) { setRole('admin'); return; }
+    if (!user?.email) { setRole(undefined); return; }
+    let stop = false;
+    (async () => {
+      for (let attempt = 0; !stop; attempt++) {
+        try {
+          const r = await detectRole(user.email!);
+          if (!stop) setRole(r);
+          return;
+        } catch {
+          await new Promise((res) => setTimeout(res, Math.min(15000, 1500 * (attempt + 1))));
+        }
+      }
+    })();
+    return () => { stop = true; };
+  }, [user, demo]);
+  const isAdmin = role === 'admin';
+  const canEdit = role === 'admin' || role === 'editor';
+
+  // Connettore Claude: mantiene allineata la copia del catalogo letta dal server MCP (solo admin).
+  useEffect(() => {
+    if (!user || demo || !isAdmin) return;
     let stop = false;
     (async () => {
       for (let attempt = 0; !stop; attempt++) {
@@ -102,7 +127,7 @@ export default function App() {
       }
     })();
     return () => { stop = true; };
-  }, [user, demo, notify]);
+  }, [user, demo, notify, isAdmin]);
 
   useEffect(() => {
     if (!exportId || !loaded) return;
@@ -129,7 +154,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!user || demo) return;
+    if (!user || demo || !role) return;
     setDenied(false);
     return subscribePrompts(
       (data) => {
@@ -137,7 +162,7 @@ export default function App() {
         setLoaded(true);
         // Riclassificazione una tantum dei template creati prima dei nuovi tipi.
         // Regola: prompt di sistema → system, con allegati → skill, tutto il resto → prompt.
-        if (!localStorage.getItem('ph-types-v3')) {
+        if (role === 'admin' && !localStorage.getItem('ph-types-v3')) {
           localStorage.setItem('ph-types-v3', '1');
           for (const p of data) {
             const t = /^prompt di sistema/i.test(p.title) || p.type === 'system' ? 'system' : p.attachments.length > 0 ? 'skill' : 'prompt';
@@ -151,7 +176,7 @@ export default function App() {
         setLoaded(true);
       }
     );
-  }, [user, notify, demo]);
+  }, [user, notify, demo, role]);
 
   // Embedding decodificati una volta sola per documento.
   const decoded = useMemo(() => {
@@ -365,7 +390,11 @@ export default function App() {
     );
   }
 
-  if (denied) {
+  if (role === undefined && user && !demo) {
+    return <div className="center-screen"><Logo size={56} /><p className="lead">Verifica dell'accesso…</p></div>;
+  }
+
+  if (denied || role === null) {
     return (
       <div className="center-screen">
         <Logo size={56} />
@@ -385,7 +414,7 @@ export default function App() {
           <button aria-current={view === 'news' ? 'page' : undefined} onClick={() => setView('news')}>Raoul News AI 24</button>
         </nav>
         <div className="topbar-actions">
-          <div className="menu-wrap">
+          {canEdit && <div className="menu-wrap">
             <button className="btn btn-primary" onClick={() => setNewMenu(!newMenu)} aria-expanded={newMenu} aria-haspopup="menu">
               <span aria-hidden>＋</span> Nuovo template <span aria-hidden>▾</span>
             </button>
@@ -395,7 +424,7 @@ export default function App() {
                 <button role="menuitem" onClick={() => { setNewMenu(false); setJsonError(''); setJsonOpen(true); }}>JSON</button>
               </div>
             )}
-          </div>
+          </div>}
           <div className="menu-wrap">
             <button className="avatar" onClick={() => setMenuOpen(!menuOpen)} aria-label="Menu account" aria-expanded={menuOpen}>
               {user.photoURL ? <img src={user.photoURL} alt="" referrerPolicy="no-referrer" /> : (user.displayName ?? '?')[0]}
@@ -403,12 +432,13 @@ export default function App() {
             {menuOpen && (
               <div className="menu" role="menu">
                 <span className="menu-user">{user.email}</span>
-                {semanticEnabled && missingEmbeddings > 0 && (
+                {isAdmin && <button role="menuitem" onClick={() => { setMenuOpen(false); setAdminOpen(true); }}>Admin</button>}
+                {isAdmin && semanticEnabled && missingEmbeddings > 0 && (
                   <button role="menuitem" onClick={reindex}>Indicizza {missingEmbeddings} template per la ricerca</button>
                 )}
-                <button role="menuitem" onClick={() => { setMenuOpen(false); setConnectorOpen(true); }}>Connettore Claude</button>
+                {isAdmin && <button role="menuitem" onClick={() => { setMenuOpen(false); setConnectorOpen(true); }}>Connettore Claude</button>}
                 <button role="menuitem" onClick={exportJson}>Esporta backup JSON</button>
-                <button role="menuitem" onClick={() => { setMenuOpen(false); fileRef.current?.click(); }}>Importa da JSON</button>
+                {canEdit && <button role="menuitem" onClick={() => { setMenuOpen(false); fileRef.current?.click(); }}>Importa da JSON</button>}
                 <button role="menuitem" onClick={() => signOut(auth)}>Esci</button>
               </div>
             )}
@@ -417,7 +447,7 @@ export default function App() {
         </div>
       </header>
 
-      {view === 'news' ? <News live={!demo} notify={notify} /> : view === 'guide' ? <Guide items={items} onOpen={setUsing} /> : <>
+      {view === 'news' ? <News live={!demo} canEdit={canEdit} canDelete={isAdmin} notify={notify} /> : view === 'guide' ? <Guide items={items} onOpen={setUsing} /> : <>
       <h1 className="guide-title catalog-title">Catalogo</h1>
       <section className="search-hero">
         <div className="search-box">
@@ -498,6 +528,7 @@ export default function App() {
                   onFavorite={() => toggleFavorite(p)}
                   onTag={toggleTag}
                   onHistory={() => setHistory(p)}
+                  readOnly={!canEdit}
                 />
               ))}
             </div>
@@ -514,10 +545,11 @@ export default function App() {
           allTags={allTags}
           onSave={handleSave}
           onHistory={editing.isNew ? undefined : () => { setHistory(editing.p); setEditing(null); }}
-          onDelete={editing.isNew ? undefined : async () => { await deletePrompt(editing.p.id); setEditing(null); notify('Template eliminato'); }}
+          onDelete={editing.isNew || !isAdmin ? undefined : async () => { await deletePrompt(editing.p.id); setEditing(null); notify('Template eliminato'); }}
           onClose={() => setEditing(null)}
         />
       )}
+      {adminOpen && isAdmin && <AdminModal onClose={() => setAdminOpen(false)} notify={notify} />}
       {connectorOpen && exportId && (
         <ConnectorModal
           exportId={exportId}
@@ -538,7 +570,7 @@ export default function App() {
           </div>
         </Modal>
       )}
-      {history && <HistoryModal p={items.find((x) => x.id === history.id) ?? history} onRestore={restoreVersion} onClose={() => setHistory(null)} />}
+      {history && <HistoryModal p={items.find((x) => x.id === history.id) ?? history} onRestore={canEdit ? restoreVersion : undefined} onClose={() => setHistory(null)} />}
       {using && <UseModal p={using} onClose={() => setUsing(null)} onCopied={(text) => { copy(text, using); setUsing(null); }} onOpened={(_text, prefilled) => {
         bumpUsage(using.id).catch(() => undefined);
         notify(prefilled ? 'Prompt aperto in Claude (copiato anche negli appunti)' : 'Prompt lungo: incolla in Claude con Cmd+V');

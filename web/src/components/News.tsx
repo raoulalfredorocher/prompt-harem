@@ -13,15 +13,15 @@ function Linked({ text }: { text: string }) {
 // Struttura del percorso "Raoul News AI 24": i contenuti verranno definiti in seguito.
 const STEPS = ['Le fonti', 'Dashboard di notizie', 'Raoul News AI 24'];
 
-export function News({ live, notify }: { live: boolean; notify: (m: string) => void }) {
+export function News({ live, canEdit, canDelete, notify }: { live: boolean; canEdit: boolean; canDelete: boolean; notify: (m: string) => void }) {
   const [i, setI] = useState(0);
   const [rows, setRows] = useState<SourceRow[]>(live ? [] : STATIC);
   const [editing, setEditing] = useState<SourceRow | null>(null);
   useEffect(() => {
     if (!live) return;
-    seedSourcesOnce().catch((e) => notify(`Fonti non caricate: ${e instanceof Error ? e.message : e}`));
+    if (canDelete) seedSourcesOnce().catch((e) => notify(`Fonti non caricate: ${e instanceof Error ? e.message : e}`));
     return subscribeSources(setRows, (e) => notify(`Fonti non disponibili: ${e.message}`));
-  }, [live, notify]);
+  }, [live, canDelete, notify]);
   const addRow = () => {
     const order = rows.reduce((m, r) => Math.max(m, r.order), 0) + 1;
     setEditing({ id: '', order, cells: [String(order), '', '', '', '', '', '', ''] });
@@ -49,17 +49,17 @@ export function News({ live, notify }: { live: boolean; notify: (m: string) => v
           {i === 0 ? <>
             <div className="sources-head">
               <p className="lead">Tabella 2 — Intelligenza Artificiale: {rows.length} fonti automatiche.</p>
-              {live && <button className="btn btn-primary" onClick={addRow}>+ Aggiungi fonte</button>}
+              {live && canEdit && <button className="btn btn-primary" onClick={addRow}>+ Aggiungi fonte</button>}
             </div>
             <div className="choose-table-wrap sources-table">
               <table className="choose-table">
-                <thead><tr>{SOURCES_HEAD.map((h) => <th key={h}>{h}</th>)}{live && <th />}</tr></thead>
+                <thead><tr>{SOURCES_HEAD.map((h) => <th key={h}>{h}</th>)}{live && canEdit && <th />}</tr></thead>
                 <tbody>{rows.map((r) => (
                   <tr key={r.id}>
                     {r.cells.map((c, j) => <td key={j}>{j === 4 ? <Linked text={c} /> : j === 2 ? <strong>{c}</strong> : c}</td>)}
-                    {live && <td className="row-actions">
+                    {live && canEdit && <td className="row-actions">
                       <button className="icon-btn" onClick={() => setEditing({ ...r, cells: [...r.cells] })} aria-label="Modifica">✎</button>
-                      <button className="icon-btn" onClick={() => remove(r)} aria-label="Elimina">🗑</button>
+                      {canDelete && <button className="icon-btn" onClick={() => remove(r)} aria-label="Elimina">🗑</button>}
                     </td>}
                   </tr>
                 ))}</tbody>

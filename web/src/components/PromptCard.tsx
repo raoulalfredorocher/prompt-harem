@@ -10,9 +10,10 @@ interface Props {
   onFavorite: () => void;
   onTag: (t: string) => void;
   onHistory: () => void;
+  readOnly?: boolean;
 }
 
-export function PromptCard({ p, onUse, onEdit, onCopy, onFavorite, onTag, onHistory }: Props) {
+export function PromptCard({ p, onUse, onEdit, onCopy, onFavorite, onTag, onHistory, readOnly }: Props) {
   return (
     <article className={`card type-${p.type}`}>
       <div className="card-top">
@@ -22,6 +23,7 @@ export function PromptCard({ p, onUse, onEdit, onCopy, onFavorite, onTag, onHist
         <button
           className={`star ${p.favorite ? 'on' : ''}`}
           onClick={onFavorite}
+          disabled={readOnly}
           aria-label={p.favorite ? 'Togli dai preferiti' : 'Aggiungi ai preferiti'}
           aria-pressed={p.favorite}
         >
@@ -51,7 +53,7 @@ export function PromptCard({ p, onUse, onEdit, onCopy, onFavorite, onTag, onHist
         <span className="meta">{p.usageCount} {p.usageCount === 1 ? 'utilizzo' : 'utilizzi'}</span>
         {p.variables.length > 0 && <span className="meta">{p.variables.length} variabili</span>}
         <span className="spacer" />
-        <button className="btn btn-ghost" onClick={onEdit}>Modifica</button>
+        {!readOnly && <button className="btn btn-ghost" onClick={onEdit}>Modifica</button>}
         <button className="btn btn-ghost" onClick={onCopy}>Copia</button>
         <button className="btn btn-primary" onClick={onUse}>Usa</button>
       </footer>

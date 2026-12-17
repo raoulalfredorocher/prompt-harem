@@ -362,3 +362,5 @@ textarea.mono { font: 0.9rem/1.6 var(--font-mono); }
 .source-form { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 @media (max-width: 640px) { .source-form { grid-template-columns: 1fr; } }
 .search-hero .filters { margin-top: 14px; }
+.user-form { display: grid; grid-template-columns: 1fr 1.4fr 0.8fr auto; gap: 12px; align-items: end; margin-top: 18px; }
+@media (max-width: 640px) { .user-form { grid-template-columns: 1fr; } }

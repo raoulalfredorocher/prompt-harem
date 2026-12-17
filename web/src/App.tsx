@@ -16,6 +16,7 @@ import { EditorModal } from './components/EditorModal';
 import { UseModal } from './components/UseModal';
 import { Modal } from './components/Modal';
 import { Guide } from './components/Guide';
+import { News } from './components/News';
 import { ConnectorModal } from './components/ConnectorModal';
 import { getExportId, syncExport } from './mcpExport';
 
@@ -54,7 +55,7 @@ export default function App() {
   const [history, setHistory] = useState<PromptTemplate | null>(null);
   const [toast, setToast] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
-  const [view, setView] = useState<'catalog' | 'guide'>('catalog');
+  const [view, setView] = useState<'catalog' | 'guide' | 'news'>('catalog');
   const [newMenu, setNewMenu] = useState(false);
   const [jsonOpen, setJsonOpen] = useState(false);
   const [connectorOpen, setConnectorOpen] = useState(false);
@@ -381,6 +382,7 @@ export default function App() {
         <nav className="nav-tabs" aria-label="Sezioni">
           <button aria-current={view === 'catalog' ? 'page' : undefined} onClick={() => setView('catalog')}>Catalogo</button>
           <button aria-current={view === 'guide' ? 'page' : undefined} onClick={() => setView('guide')}>Prompt engineering</button>
+          <button aria-current={view === 'news' ? 'page' : undefined} onClick={() => setView('news')}>Raoul News AI 24</button>
         </nav>
         <div className="topbar-actions">
           <div className="menu-wrap">
@@ -415,7 +417,7 @@ export default function App() {
         </div>
       </header>
 
-      {view === 'guide' ? <Guide items={items} onOpen={setUsing} /> : <>
+      {view === 'news' ? <News /> : view === 'guide' ? <Guide items={items} onOpen={setUsing} /> : <>
       <section className="search-hero">
         <div className="search-box">
           <svg className="search-icon" viewBox="0 0 24 24" aria-hidden><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>

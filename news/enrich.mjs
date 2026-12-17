@@ -11,6 +11,7 @@ const BASE = 'https://generativelanguage.googleapis.com/v1beta';
 const BATCH = 10;
 const GAP_MS = 6500;
 const BUDGET_MS = 25 * 60e3;
+const CLASS_MS = 14 * 60e3; // la classificazione si ferma qui: il resto del tempo va al Raoul Index
 // Versione della classificazione: le notizie elaborate con una versione precedente vengono rielaborate.
 const AI_V = 2;
 export const CATEGORIES = ['Modelli', 'Governo e Sicurezza', 'Business', 'Nuove capabilities', 'Claude', 'GPT', 'Cina'];
@@ -62,7 +63,7 @@ async function generate(model, prompt) {
       console.log(`429, attendo ${Math.round(wait / 1000)} s`);
       await sleep(wait); continue;
     }
-    if (r.status >= 500 && attempt < 5) { await sleep(15000 * (attempt + 1)); continue; }
+    if (r.status >= 500 && attempt < 2) { await sleep(10000 * (attempt + 1)); continue; }
     throw new Error(`Gemini HTTP ${r.status}: ${body.match(/"message":\s*"([^"]{0,120})/)?.[1] ?? 'errore'}`);
   }
 }
@@ -168,7 +169,7 @@ async function main() {
       model = await pickModel();
       console.log(`Modello: ${model}. Da elaborare: ${todo.length}`);
       for (let k = 0; k < todo.length; k += BATCH) {
-        if (Date.now() - t0 > BUDGET_MS) { status.error = 'tempo massimo del giro raggiunto, riprende al prossimo'; break; }
+        if (Date.now() - t0 > CLASS_MS) { status.error = 'tempo massimo del giro raggiunto, riprende al prossimo'; break; }
         const batch = todo.slice(k, k + BATCH);
         const input = batch.map((n) => ({ id: n.id, title: n.title, excerpt: n.excerpt.slice(0, 600), source: n.source, lang: n.lang ?? '' }));
         const prompt = tpl.replace('{{regole_traduzione}}', rules).replace('{{notizie}}', JSON.stringify(input, null, 1));

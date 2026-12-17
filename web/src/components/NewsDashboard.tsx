@@ -34,6 +34,7 @@ export function NewsDashboard({ items: catalog, isAdmin, live, notify }: DashPro
   const [src, setSrc] = useState('');
   const [range, setRange] = useState('7');
   const [minIdx, setMinIdx] = useState('0');
+  const [sort, setSort] = useState('new');
   const [entity, setEntity] = useState('');
   const [page, setPage] = useState(1);
   const [open, setOpen] = useState<NewsItem | null>(null);
@@ -59,20 +60,22 @@ export function NewsDashboard({ items: catalog, isAdmin, live, notify }: DashPro
       return Date.parse(x.date) >= since && (!cats.length || catsOf(x).some((c) => cats.includes(c))) && (!src || x.source === src)
         && (idx.get(x.id) ?? 0) >= Number(minIdx) && (!entity || a?.entities.some((e) => e.name === entity))
         && words.every((w) => norm(`${a?.titleIt ?? ''} ${a?.summary ?? ''} ${x.title} ${x.excerpt} ${x.source}`).includes(w));
-    });
-  }, [items, ai, idx, q, cats, src, range, minIdx, entity]);
+    }).sort((a, b) => sort === 'old' ? a.date.localeCompare(b.date)
+      : sort === 'az' ? (ai.get(a.id)?.titleIt ?? a.title).localeCompare(ai.get(b.id)?.titleIt ?? b.title, 'it')
+      : sort === 'index' ? (idx.get(b.id) ?? 0) - (idx.get(a.id) ?? 0)
+      : b.date.localeCompare(a.date));
+  }, [items, ai, idx, q, cats, src, range, minIdx, entity, sort]);
 
   const failed = (data?.report ?? []).filter((r) => !r.ok);
   if (data === undefined) return <p className="lead">Caricamento delle notizie…</p>;
   if (!data) return <p className="lead">{err ? `Notizie non disponibili (${err}).` : 'La prima raccolta non è ancora avvenuta.'}</p>;
   return <>
-    <p className="lead">Aggiornato {fmt(data.updatedAt)} · {data.sources} fonti attive · al massimo 50 notizie al giorno, aggiornate alle 05:30, 12:30 e 18:30. Storico: 30 giorni.</p>
-    {hidden > 0 && <p className={`news-progress ${enr?.error ? 'warn' : ''}`}>{hidden} notizie nascoste finché non sono tradotte e classificate. {enr?.error ? `Ultimo errore: ${enr.error}.` : ''} Prossimo giro alle {nextRun()}.</p>}
-    {!enr && <p className="news-progress">Traduzione e classificazione in italiano: in attesa del primo giro del job.</p>}
     <div className="filters news-filters">
       <input className="news-search" type="search" placeholder="Cerca nelle notizie" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Cerca nelle notizie" />
       <select value={range} onChange={(e) => setRange(e.target.value)} aria-label="Periodo">{RANGES.map((r) => <option key={r.k} value={r.k}>{r.l}</option>)}</select>
       <select value={minIdx} onChange={(e) => setMinIdx(e.target.value)} aria-label="Raoul Index">{INDEX.map((r) => <option key={r.k} value={r.k}>{r.l}</option>)}</select>
+      <select value={sort} onChange={(e) => setSort(e.target.value)} aria-label="Ordina"><option value="new">Più recenti</option><option value="old">Meno recenti</option><option value="az">Titolo A-Z</option><option value="index">Raoul Index</option></select>
+      {isAdmin && <span className="news-status" title={`Aggiornato ${fmt(data.updatedAt)} · ${data.sources} fonti attive · ${hidden} notizie in attesa di traduzione${enr?.error ? ` · ${enr.error}` : ''} · prossimo giro alle ${nextRun()}`} aria-label="Stato della raccolta">ⓘ</span>}
       <select value={src} onChange={(e) => setSrc(e.target.value)} aria-label="Fonte"><option value="">Tutte le fonti</option>{srcs.map((c) => <option key={c}>{c}</option>)}</select>
       {entity && <button className="tag tag-on" onClick={() => setEntity('')}>{entity} ✕</button>}
     </div>

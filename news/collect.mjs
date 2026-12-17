@@ -158,13 +158,14 @@ const KW = [
   ['Claude', /\bclaude\b|anthropic/i],
   ['GPT', /\bgpt|chatgpt|openai|\bcodex\b|\bsora\b/i],
   ['Cina', /deepseek|qwen|alibaba|baidu|\bernie\b|moonshot|\bkimi\b|minimax|zhipu|\bglm\b|bytedance|tencent|hunyuan|huawei|\bchin(a|ese)\b|\bcin(a|ese)\b/i],
-  ['Modelli', /\b(new model|modello|models?\b.*\b(release|launch)|introducing|open[- ]weights?|gpt-\d|llama \d|gemini \d|claude \w+ \d|benchmark|checkpoint)\b/i],
+  // Modelli solo con un nome di modello esplicito e una versione (LLM, audio, immagini, video).
+  ['Modelli', /\b(gpt-?\d|o\d(-mini)?\b|claude (opus|sonnet|haiku|fable) ?\d|gemini[- ]\d|gemma ?\d|llama[- ]?\d|mistral (large|medium|small) ?\d|mixtral|codestral|devstral|magistral|qwen ?\d|deepseek[- ](v|r)\d|kimi[- ]k\d|glm-?\d|minimax[- ]m\d|grok[- ]?\d|phi-?\d|nemotron|whisper|veo ?\d|imagen ?\d|sora ?\d|dall-e ?\d|midjourney v\d|flux[ .]\d|stable diffusion ?\d|seedance|kling ?\d|runway gen-?\d|eleven ?v\d)/i],
   ['Governo e Sicurezza', /secur|sicurezza|ai act|regulat|normativ|\blaw|lawsuit|\bftc\b|attack|attacc|jailbreak|prompt injection|safety|ethic|etica|policy|governance|privacy|vulnerab|cyber|monitor/i],
   ['Business', /funding|raises|\$\d|billion|miliard|acqui|revenue|ricavi|\bipo\b|valuation|partnership|accordo|investor|investiment|startup|earnings|pricing|prezz/i],
   ['Nuove capabilities', /\bagent|agenti|can now|now (lets|can)|feature|funzionalit|\btool|\bapi\b|capabilit|launch|lancia|rilascia/i]
 ];
 export function keywordCategories(t) {
-  const out = KW.filter(([, re]) => re.test(t)).map(([c]) => c).slice(0, 3);
+  const out = KW.filter(([, re]) => re.test(t)).map(([c]) => c).slice(0, 2);
   return out.length ? out : ['Nuove capabilities'];
 }
 

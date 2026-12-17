@@ -6,11 +6,13 @@ import { readFile, writeFile } from 'node:fs/promises';
 const FILE = process.argv[2] || 'news.json';
 const KEY = process.env.GEMINI_API_KEY;
 const PROJECT = 'prompt-harem';
-const WEB_KEY = 'AIzaSyCM5AV8YP_No7799gFdV1uDxZZNtjbvVR0'; // chiave web pubblica, solo per leggere newsAi già elaborate
+const WEB_KEY = 'AIzaSyCM5AV8YP_No7799gFdV1uDxZZNtjbvVR0'; // chiave web pubblica, solo per leggere public/newsPrompts
 const BASE = 'https://generativelanguage.googleapis.com/v1beta';
 const BATCH = 10;
 const GAP_MS = 6500;
 const BUDGET_MS = 25 * 60e3;
+// Versione della classificazione: le notizie elaborate con una versione precedente vengono rielaborate.
+const AI_V = 2;
 export const CATEGORIES = ['Modelli', 'Governo e Sicurezza', 'Business', 'Nuove capabilities', 'Claude', 'GPT', 'Cina'];
 const SENTIMENTS = ['Fattuale', 'Hype', 'Critico', 'Allarmistico'];
 const here = (p) => new URL(p, import.meta.url);
@@ -69,45 +71,19 @@ function clean(x, model) {
   const str = (v) => (typeof v === 'string' ? v.trim() : '');
   return {
     titleIt: str(x.titleIt).slice(0, 300), summary: str(x.summary).slice(0, 1200),
-    categories: (Array.isArray(x.categories) ? x.categories : []).map(str).filter((c) => CATEGORIES.includes(c)).slice(0, 3),
+    categories: (Array.isArray(x.categories) ? x.categories : []).map(str).filter((c) => CATEGORIES.includes(c)).slice(0, 2),
     sentiment: SENTIMENTS.includes(str(x.sentiment)) ? str(x.sentiment) : 'Fattuale',
     tldr: (Array.isArray(x.tldr) ? x.tldr : []).map(str).filter(Boolean).slice(0, 3),
     entities: (Array.isArray(x.entities) ? x.entities : []).map((e) => ({ name: str(e?.name).slice(0, 60), type: str(e?.type) || 'Topic' })).filter((e) => e.name).slice(0, 6),
-    model
+    model, v: AI_V
   };
-}
-
-/** Recupera le notizie già elaborate dall'app (Firestore newsAi, lettura pubblica) per non spendere quota due volte. */
-async function fromFirestore() {
-  const out = new Map();
-  let token = '';
-  for (let i = 0; i < 20; i++) {
-    const r = await fetch(`https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(default)/documents/newsAi?pageSize=300&key=${WEB_KEY}${token ? `&pageToken=${token}` : ''}`);
-    if (!r.ok) break;
-    const d = await r.json();
-    for (const doc of d.documents ?? []) {
-      const v = (f) => f?.stringValue ?? (f?.arrayValue ? (f.arrayValue.values ?? []).map(v) : f?.mapValue ? Object.fromEntries(Object.entries(f.mapValue.fields ?? {}).map(([k, x]) => [k, v(x)])) : undefined);
-      const f = Object.fromEntries(Object.entries(doc.fields ?? {}).map(([k, x]) => [k, v(x)]));
-      out.set(doc.name.split('/').pop(), clean(f, f.model || 'app'));
-    }
-    if (!d.nextPageToken) break;
-    token = d.nextPageToken;
-  }
-  return out;
 }
 
 async function main() {
   const t0 = Date.now();
   const data = JSON.parse(await readFile(FILE, 'utf8'));
   const status = { at: new Date().toISOString(), done: 0, pending: 0, error: '' };
-  try {
-    const prev = await fromFirestore();
-    let imported = 0;
-    for (const it of data.items) if (!it.ai && prev.has(it.id) && prev.get(it.id).titleIt) { it.ai = prev.get(it.id); imported++; }
-    if (imported) console.log(`Recuperate da Firestore: ${imported}`);
-  } catch (e) { console.log(`Firestore newsAi non leggibile: ${e.message}`); }
-
-  const todo = data.items.filter((i) => !i.ai);
+  const todo = data.items.filter((i) => i.ai?.v !== AI_V);
   if (!KEY) {
     status.error = 'Chiave Gemini assente: aggiungi il secret GEMINI_API_KEY';
   } else if (todo.length) {
@@ -118,7 +94,8 @@ async function main() {
     try {
       const r = await fetch(`https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(default)/documents/public/newsPrompts?key=${WEB_KEY}`);
       const f = r.ok ? (await r.json()).fields ?? {} : {};
-      if (f.capability?.stringValue) { tpl = f.capability.stringValue; status.prompt = 'catalogo'; } else status.prompt = 'copia nel repo';
+      // La copia del catalogo vale solo se aggiornata alla classificazione v2 (l'app la ripubblica all'apertura).
+      if (f.capability?.stringValue && !f.capability.stringValue.includes('Modelli: nuove release di modelli')) { tpl = f.capability.stringValue; status.prompt = 'catalogo'; } else status.prompt = 'copia nel repo';
       if (f.translationRules?.stringValue) rules = f.translationRules.stringValue;
     } catch { status.prompt = 'copia nel repo'; }
     console.log(`Prompt di arricchimento: ${status.prompt}`);
@@ -149,7 +126,7 @@ async function main() {
       }
     } catch (e) { status.error = e.message; }
   }
-  status.pending = data.items.filter((i) => !i.ai).length;
+  status.pending = data.items.filter((i) => i.ai?.v !== AI_V).length;
   if (!status.pending) status.error = '';
   data.enrichment = status;
   await writeFile(FILE, JSON.stringify(data));

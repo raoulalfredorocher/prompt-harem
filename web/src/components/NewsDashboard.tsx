@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { PromptTemplate } from '../../../shared/core';
 import { cachedNews, loadNews, type NewsFile, type NewsItem } from '../newsStore';
-import { NEWS_CATEGORIES, OPINION_MIN, indexColor, loadOpinion, raoulIndex, saveOpinion, writeMessage, type NewsAi } from '../newsAi';
+import { AI_V, NEWS_CATEGORIES, OPINION_MIN, indexColor, loadOpinion, raoulIndex, saveOpinion, writeMessage, type NewsAi } from '../newsAi';
 import { Modal } from './Modal';
 
 const RANGES = [{ k: '1', l: 'Ultime 24 ore', d: 1 }, { k: '3', l: 'Ultimi 3 giorni', d: 3 }, { k: '7', l: 'Ultimi 7 giorni', d: 7 }, { k: '30', l: 'Ultimi 30 giorni', d: 30 }];
@@ -41,7 +41,7 @@ export function NewsDashboard({ items: catalog, isAdmin, live, notify, onCreateC
   useEffect(() => setPage(1), [q, cats, src, range, minIdx, entity]);
 
   const items = useMemo(() => data?.items ?? [], [data]);
-  const ai = useMemo(() => new Map(items.filter((n) => n.ai?.titleIt).map((n) => [n.id, n.ai as NewsAi])), [items]);
+  const ai = useMemo(() => new Map(items.filter((n) => n.ai?.titleIt && (n.ai.v ?? 0) >= AI_V).map((n) => [n.id, n.ai as NewsAi])), [items]);
   const idx = useMemo(() => new Map(items.map((n) => [n.id, raoulIndex(n, ai.get(n.id))])), [items, ai]);
   const enr = data?.enrichment;
   const pendingNote = enr?.error ? `Non ancora tradotta: ${enr.error}.` : `Non ancora tradotta: arriva con il prossimo giro (${nextRun()}).`;
@@ -53,6 +53,7 @@ export function NewsDashboard({ items: catalog, isAdmin, live, notify, onCreateC
     const words = norm(q).split(/\s+/).filter(Boolean);
     return items.filter((x) => {
       const a = ai.get(x.id);
+      if (!a) return false; // solo notizie già tradotte e classificate
       return Date.parse(x.date) >= since && (!cats.length || catsOf(x).some((c) => cats.includes(c))) && (!src || x.source === src)
         && (idx.get(x.id) ?? 0) >= Number(minIdx) && (!entity || a?.entities.some((e) => e.name === entity))
         && words.every((w) => norm(`${a?.titleIt ?? ''} ${a?.summary ?? ''} ${x.title} ${x.excerpt} ${x.source}`).includes(w));
@@ -64,7 +65,7 @@ export function NewsDashboard({ items: catalog, isAdmin, live, notify, onCreateC
   if (!data) return <p className="lead">{err ? `Notizie non disponibili (${err}).` : 'La prima raccolta non è ancora avvenuta.'}</p>;
   return <>
     <p className="lead">Aggiornato {fmt(data.updatedAt)} · {data.sources} fonti attive · raccolta ogni giorno alle 23:30 di New York (05:30 in Italia). Storico: 30 giorni.</p>
-    {enr && enr.pending > 0 && <p className={`news-progress ${enr.error ? 'warn' : ''}`}>{enr.pending} notizie in attesa di traduzione e classificazione. {enr.error ? `Ultimo errore: ${enr.error}.` : ''} Prossimo giro alle {nextRun()}.</p>}
+    {items.length > ai.size && <p className={`news-progress ${enr?.error ? 'warn' : ''}`}>{items.length - ai.size} notizie nascoste finché non sono tradotte e classificate. {enr?.error ? `Ultimo errore: ${enr.error}.` : ''} Prossimo giro alle {nextRun()}.</p>}
     {!enr && <p className="news-progress">Traduzione e classificazione in italiano: in attesa del primo giro del job.</p>}
     <div className="filters news-filters">
       <input className="news-search" type="search" placeholder="Cerca nelle notizie" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Cerca nelle notizie" />

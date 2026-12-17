@@ -44,12 +44,23 @@ async function pickModel() {
     .map((m) => m.name.replace(/^models\//, ''));
   const ver = (n) => Number(n.match(/gemini-(\d+(?:\.\d+)?)/)?.[1] ?? 0);
   const best = (re) => all.filter((n) => re.test(n) && !/latest/.test(n)).sort((a, b) => ver(b) - ver(a) || a.length - b.length)[0];
-  return best(/^gemini-[\d.]+-flash-lite/) || best(/^gemini-[\d.]+-flash/) || 'gemini-flash-lite-latest';
+  // Modello principale + riserve gratuite (versioni diverse = code e quote diverse), usate a turno sui 503 e a quota giornaliera esaurita.
+  const vers = (re) => all.filter((n) => re.test(n) && !/latest/.test(n)).sort((a, b) => ver(b) - ver(a) || a.length - b.length);
+  const uniq = (l) => [...new Set(l.filter(Boolean))];
+  const lite = vers(/^gemini-[\d.]+-flash-lite$/), flash = vers(/^gemini-[\d.]+-flash$/);
+  MODELS = uniq([best(/^gemini-[\d.]+-flash-lite/), ...lite.slice(1, 3), ...flash.slice(0, 2)]);
+  if (!MODELS.length) MODELS = ['gemini-flash-lite-latest'];
+  console.log(`Modelli: ${MODELS.join(', ')}`);
+  return MODELS[0];
 }
+let MODELS = [];
+let mi = 0;
 
 class Quota extends Error {}
-async function generate(model, prompt) {
+async function generate(_model, prompt) {
+  const dead = new Set();
   for (let attempt = 0; ; attempt++) {
+    const model = MODELS[mi % MODELS.length] ?? _model;
     const r = await fetch(`${BASE}/models/${model}:generateContent`, {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': KEY },
       body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0.2, responseMimeType: 'application/json', maxOutputTokens: 16384 } }),
@@ -58,12 +69,13 @@ async function generate(model, prompt) {
     if (r.ok) { const d = await r.json(); return (d.candidates?.[0]?.content?.parts ?? []).map((p) => p.text ?? '').join(''); }
     const body = await r.text();
     if (r.status === 429) {
-      if (/per ?day|PerDay|daily/i.test(body) || attempt >= 4) throw new Quota(`quota Gemini esaurita (${body.match(/"message":\s*"([^"]{0,160})/)?.[1] ?? '429'})`);
+      if (/per ?day|PerDay|daily/i.test(body)) { dead.add(model); mi++; if (dead.size < MODELS.length) { console.log(`${model}: quota giornaliera esaurita, passo a ${MODELS[mi % MODELS.length]}`); continue; } }
+      if (/per ?day|PerDay|daily/i.test(body) || attempt >= 6) throw new Quota(`quota Gemini esaurita (${body.match(/"message":\s*"([^"]{0,160})/)?.[1] ?? '429'})`);
       const wait = Number(body.match(/"retryDelay":\s*"(\d+)s"/)?.[1] ?? 30) * 1000 + 1000;
       console.log(`429, attendo ${Math.round(wait / 1000)} s`);
       await sleep(wait); continue;
     }
-    if (r.status >= 500 && attempt < 2) { await sleep(10000 * (attempt + 1)); continue; }
+    if (r.status >= 500 && attempt < MODELS.length * 2) { mi++; console.log(`${model}: ${r.status}, passo a ${MODELS[mi % MODELS.length]}`); await sleep(2000); continue; }
     throw new Error(`Gemini HTTP ${r.status}: ${body.match(/"message":\s*"([^"]{0,120})/)?.[1] ?? 'errore'}`);
   }
 }

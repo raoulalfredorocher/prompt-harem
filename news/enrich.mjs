@@ -126,7 +126,9 @@ async function pub() {
 /** Testo di un elemento del catalogo: copia pubblica se presente, altrimenti la copia nel repo. */
 async function catalogBody(field, id) {
   const f = await pub();
-  if (f[field]?.stringValue) return { body: f[field].stringValue, from: 'catalogo' };
+  // Copie del catalogo superate da una versione approvata più recente nel repo: vale il repo finché l'app non ripubblica.
+  const stale = field === 'index' && /"coverageFull":\s*4\b/.test(f[field]?.stringValue ?? '');
+  if (f[field]?.stringValue && !stale) return { body: f[field].stringValue, from: 'catalogo' };
   const cat = JSON.parse(await readFile(here('../seed/news-catalog.json'), 'utf8'));
   return { body: cat.items.find((t) => t.id === id).body, from: 'copia nel repo' };
 }

@@ -1,6 +1,6 @@
 {
   "note": "Fonti attive per la raccolta automatica (numero di riga della tabella Le fonti). Applicate dall'app all'apertura; poi si modificano dall'interfaccia.",
-  "version": 1,
+  "version": 2,
   "sources": [
     {
       "n": 1,
@@ -60,7 +60,8 @@
     {
       "n": 9,
       "feeds": [
-        "https://hai.stanford.edu/rss.xml"
+        "https://hai.stanford.edu/news/rss.xml",
+        "http://ai.stanford.edu/blog/feed.xml"
       ]
     },
     {
@@ -78,7 +79,8 @@
     {
       "n": 13,
       "feeds": [
-        "https://epoch.ai/blog/rss.xml"
+        "https://epoch.ai/feed.xml",
+        "https://epoch.ai/gradient-updates/feed.xml"
       ]
     },
     {
@@ -160,7 +162,7 @@
     {
       "n": 70,
       "feeds": [
-        "https://importai.substack.com/feed"
+        "https://jack-clark.net/feed/"
       ]
     },
     {
@@ -185,6 +187,12 @@
       "n": 121,
       "feeds": [
         "https://hnrss.org/newest?q=AI&points=100"
+      ]
+    },
+    {
+      "n": 132,
+      "feeds": [
+        "https://t.me/s/datapizza"
       ]
     }
   ]

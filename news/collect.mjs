@@ -75,6 +75,21 @@ export function parseFeed(xml) {
   }).filter((i) => i.title && /^https?:\/\//.test(i.link));
 }
 
+/* ---------- canali Telegram pubblici (t.me/s/<canale>): HTML gratuito, senza login ---------- */
+export function parseTelegram(html) {
+  const out = [];
+  for (const m of html.matchAll(/<div class="tgme_widget_message_wrap[\s\S]*?(?=<div class="tgme_widget_message_wrap|<\/section>|$)/g)) {
+    const b = m[0];
+    const post = b.match(/data-post="([^"]+)"/)?.[1];
+    if (!post) continue;
+    const raw = b.match(/<div class="tgme_widget_message_text[^"]*"[^>]*>([\s\S]*?)<\/div>/)?.[1] ?? '';
+    const lines = decode(raw.replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, '')).split('\n').map((l) => l.trim()).filter(Boolean);
+    if (!lines.length) continue;
+    out.push({ title: lines[0], link: `https://t.me/${post}`, excerpt: lines.slice(1).join(' '), image: b.match(/background-image:url\('([^']+)'\)/)?.[1] ?? '', date: b.match(/<time[^>]*datetime="([^"]+)"/)?.[1] ?? '' });
+  }
+  return out;
+}
+
 /* ---------- utilità ---------- */
 function normUrl(u) {
   try {
@@ -112,7 +127,7 @@ async function main() {
   let added = 0;
 
   const jobs = sources.flatMap((s) => s.feeds.map((f) => ({ s, f })));
-  const results = await Promise.allSettled(jobs.map(async ({ s, f }) => ({ s, f, items: parseFeed(await get(f)) })));
+  const results = await Promise.allSettled(jobs.map(async ({ s, f }) => ({ s, f, items: /^https:\/\/t\.me\/s\//.test(f) ? parseTelegram(await get(f)) : parseFeed(await get(f)) })));
   results.forEach((r, k) => {
     const { s, f } = jobs[k];
     if (r.status === 'rejected') { report.push({ source: s.name, feed: f, ok: false, error: String(r.reason?.message || r.reason) }); return; }

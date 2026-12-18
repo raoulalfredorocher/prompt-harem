@@ -235,6 +235,31 @@ function Detail({ n, ai, all, aiMap, index, catalog, isAdmin, live, notify, pend
   );
 }
 
+const COMPANIES: [string, RegExp][] = [['Google', /google|deepmind|gemini/i], ['OpenAI', /openai|chatgpt|\bgpt/i], ['Anthropic', /anthropic|claude/i], ['NVIDIA', /nvidia/i]];
+const isoDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+/** Calendario mensile: oggi cerchiato, i giorni con notizie segnati da un punto, clic per filtrare (di nuovo per togliere il filtro). */
+function Calendar({ marked, value, onChange }: { marked: Set<string>; value: string; onChange: (d: string) => void }) {
+  const today = isoDay(new Date());
+  const [m, setM] = useState(() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1); });
+  const first = (m.getDay() + 6) % 7; // lunedì = 0
+  const n = new Date(m.getFullYear(), m.getMonth() + 1, 0).getDate();
+  const cells = [...Array(first).fill(null), ...Array.from({ length: n }, (_, i) => isoDay(new Date(m.getFullYear(), m.getMonth(), i + 1)))];
+  return <div className="cal" aria-label="Filtra per giorno">
+    <div className="cal-head">
+      <button className="link-btn" aria-label="Mese precedente" onClick={() => setM(new Date(m.getFullYear(), m.getMonth() - 1, 1))}>‹</button>
+      <span>{m.toLocaleDateString('it-IT', { month: 'long', year: 'numeric' })}</span>
+      <button className="link-btn" aria-label="Mese successivo" onClick={() => setM(new Date(m.getFullYear(), m.getMonth() + 1, 1))}>›</button>
+    </div>
+    <div className="cal-grid">
+      {['L', 'M', 'M', 'G', 'V', 'S', 'D'].map((d, i) => <span key={i} className="cal-dow">{d}</span>)}
+      {cells.map((d, i) => d
+        ? <button key={d} className={`cal-day ${d === today ? 'cal-today' : ''} ${d === value ? 'cal-sel' : ''} ${marked.has(d) ? 'cal-has' : ''}`} aria-pressed={d === value} onClick={() => onChange(d === value ? '' : d)}>{Number(d.slice(8))}</button>
+        : <span key={`e${i}`} />)}
+    </div>
+  </div>;
+}
+
 /** Sezione Raoul News AI 24: le notizie scelte dall'agente Selezione (al massimo 5 al giorno, Index almeno 80), con l'area Azione. */
 export function TopNews({ items: catalog, isAdmin, live, notify, onCreateContent }: Props) {
   const [data, setData] = useState<NewsFile | null | undefined>(() => cachedNews() ?? undefined);
@@ -243,11 +268,22 @@ export function TopNews({ items: catalog, isAdmin, live, notify, onCreateContent
   const items = useMemo(() => data?.items ?? [], [data]);
   const ai = useMemo(() => new Map(items.filter((n) => n.ai?.titleIt && (n.ai.v ?? 0) >= AI_V && n.inDash !== false).map((n) => [n.id, n.ai as NewsAi])), [items]);
   const byId = useMemo(() => new Map(items.map((n) => [n.id, n])), [items]);
-  const days = Object.entries(data?.picks ?? {}).map(([d, ids]) => [d, ids.map((id) => byId.get(id)).filter(Boolean) as NewsItem[]] as const).filter(([, l]) => l.length);
+  const [day, setDay] = useState('');
+  const [cos, setCos] = useState<string[]>([]);
+  const ofCo = (x: NewsItem) => { const t = `${x.source} ${ai.get(x.id)?.titleIt ?? x.title} ${(ai.get(x.id)?.entities ?? []).map((e) => e.name).join(' ')}`; return COMPANIES.filter(([, re]) => re.test(t)).map(([c]) => c); };
+  const allDays = Object.entries(data?.picks ?? {}).map(([d, ids]) => [d, ids.map((id) => byId.get(id)).filter(Boolean) as NewsItem[]] as const).filter(([, l]) => l.length);
+  const days = allDays.filter(([d]) => !day || d === day).map(([d, l]) => [d, l.filter((x) => !cos.length || ofCo(x).some((c) => cos.includes(c)))] as const).filter(([, l]) => l.length);
   if (data === undefined) return <p className="lead">Caricamento delle notizie…</p>;
   return <>
-    <p className="lead">Al massimo 5 notizie al giorno, solo con Raoul Index almeno 80. Se nessuna notizia del giorno ci arriva, il giorno resta vuoto.</p>
-    {!days.length && <p className="meta">Nessuna notizia ha ancora raggiunto un Raoul Index di 80.</p>}
+    <p className="lead">Al massimo 5 notizie al giorno, solo con Raoul Index almeno 80.</p>
+    <div className="top-filters">
+      <Calendar marked={new Set(allDays.map(([d]) => d))} value={day} onChange={setDay} />
+      <div className="tag-filter" role="group" aria-label="Compagnia (selezione multipla)">
+        {COMPANIES.map(([c]) => <button key={c} className={`tag ${cos.includes(c) ? 'tag-on' : ''}`} aria-pressed={cos.includes(c)} onClick={() => setCos(cos.includes(c) ? cos.filter((x) => x !== c) : [...cos, c])}>{c}</button>)}
+        {(cos.length > 0 || day) && <button className="link-btn" onClick={() => { setCos([]); setDay(''); }}>Tutti i giorni e le compagnie</button>}
+      </div>
+    </div>
+    {!days.length && <p className="meta">{day || cos.length ? 'Nessuna notizia con questi filtri.' : 'Nessuna notizia ha ancora raggiunto un Raoul Index di 80.'}</p>}
     {days.map(([d, list]) => <section key={d}>
       <h3 className="detail-sub">{new Date(`${d}T12:00:00`).toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long' })}</h3>
       <div className="news-grid">{list.map((x) => {

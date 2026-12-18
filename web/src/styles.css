@@ -412,3 +412,16 @@ textarea.mono { font: 0.9rem/1.6 var(--font-mono); }
 .gen-box a.btn { text-decoration: none; }
 .news-status { align-self: center; color: var(--muted, #8a8a8a); cursor: help; font-size: 1rem; padding: 0 4px; }
 .logo-btn { background: none; border: 0; padding: 0; cursor: pointer; color: inherit; font: inherit; text-align: left; }
+/* Raoul News AI 24: calendario e filtro compagnie */
+.top-filters { display: flex; gap: 24px; align-items: flex-start; flex-wrap: wrap; margin-bottom: 16px; }
+.cal { border: 1px solid var(--border, #e5e2ec); border-radius: 12px; padding: 10px; width: 252px; background: var(--surface, #fff); }
+.cal-head { display: flex; justify-content: space-between; align-items: center; font-weight: 600; text-transform: capitalize; margin-bottom: 6px; }
+.cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; text-align: center; }
+.cal-dow { font-size: .75rem; color: var(--muted, #8a8a8a); }
+.cal-day { position: relative; border: 2px solid transparent; background: none; border-radius: 50%; width: 32px; height: 32px; cursor: pointer; font: inherit; color: inherit; }
+.cal-day:hover { background: var(--primary-soft); }
+.cal-today { border-color: var(--primary); font-weight: 700; }
+.cal-sel { background: var(--primary); color: #fff; }
+.cal-sel:hover { background: var(--primary); }
+.cal-has::after { content: ''; position: absolute; bottom: 2px; left: 50%; transform: translateX(-50%); width: 4px; height: 4px; border-radius: 50%; background: var(--primary); }
+.cal-sel.cal-has::after { background: #fff; }

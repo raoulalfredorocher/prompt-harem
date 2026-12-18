@@ -8,4 +8,4 @@ FIREBASE_PROJECT_ID = "prompt-harem"
 
 # Giri di Raoul News AI 24 (UTC): 03:20 con Apify, 05:20 di recupero, 11:30, 17:30.
 [triggers]
-crons = ["20 3 * * *", "20 5 * * *", "30 11 * * *", "30 17 * * *"]
+crons = ["20 3 * * *", "20 5 * * *", "30 11 * * *", "30 17 * * *", "28 16 * * *"]

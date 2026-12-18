@@ -10,7 +10,8 @@ name: Raccolta notizie
 
 on:
   schedule:
-    - cron: '30 4 * * *'
+    - cron: '20 3 * * *'
+    - cron: '20 5 * * *' # recupero se GitHub ritarda o salta il giro delle 03:20
     - cron: '30 11 * * *'
     - cron: '30 17 * * *'
   workflow_dispatch:
@@ -43,7 +44,7 @@ jobs:
         env:
           # Apify (account X) una volta al giorno: giro delle 04:30 UTC e avvio manuale, mai sui push.
           APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
-          APIFY: ${{ (github.event.schedule == '30 4 * * *' || github.event_name == 'workflow_dispatch') && 'on' || 'off' }}
+          APIFY: ${{ (github.event.schedule == '20 3 * * *' || github.event_name == 'workflow_dispatch') && 'on' || 'off' }}
       - name: Traduzione e classificazione in italiano
         if: hashFiles('data/news.json') != ''
         run: node news/enrich.mjs data/news.json

@@ -14,8 +14,9 @@ const PAGE = 24;
 /** Prossimo giro del job (04:30, 11:30 e 17:30 UTC), in ora locale. */
 const catsOf = (n: NewsItem) => (n.ai?.categories?.length ? n.ai.categories : n.kwCategories?.length ? n.kwCategories : ['Nuove capabilities']);
 function nextRun(): string {
-  const d = new Date(); d.setUTCMinutes(30, 0, 0);
-  while (![4, 11, 17].includes(d.getUTCHours()) || d.getTime() <= Date.now()) d.setTime(d.getTime() + 3600e3);
+  const runs = [[3, 20], [5, 20], [11, 30], [17, 30]];
+  const d = new Date(); d.setUTCMinutes(0, 0, 0);
+  for (let i = 0; i < 48 * 6; i++) { if (d.getTime() > Date.now() && runs.some(([h, m]) => d.getUTCHours() === h && d.getUTCMinutes() === m)) break; d.setTime(d.getTime() + 600e3); }
   return d.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
 }
 

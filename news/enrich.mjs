@@ -75,18 +75,25 @@ async function generate(model, prompt) {
   try { return await geminiGenerate(model, prompt); } catch (e) {
     if (!CF || cfOff) throw e;
     console.log(`Gemini non disponibile (${e.message.slice(0, 80)}): uso Workers AI`);
-    try { return await cfGenerate(prompt); } catch (e2) { if (/neuron|quota|limit|429/i.test(e2.message)) cfOff = true; throw e2; }
+    try { return await cfGenerate(prompt); } catch (e2) { if (/neuron|quota|limit|429|401|403|auth/i.test(e2.message)) cfOff = true; throw e2; }
   }
 }
 async function geminiGenerate(_model, prompt) {
   const dead = new Set();
   for (let attempt = 0; ; attempt++) {
     const model = MODELS[mi % MODELS.length] ?? _model;
-    const r = await fetch(`${BASE}/models/${model}:generateContent`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': KEY },
-      body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0.2, responseMimeType: 'application/json', maxOutputTokens: 16384 } }),
-      signal: AbortSignal.timeout(120000)
-    });
+    let r;
+    try {
+      r = await fetch(`${BASE}/models/${model}:generateContent`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': KEY },
+        body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0.2, responseMimeType: 'application/json', maxOutputTokens: 16384 } }),
+        signal: AbortSignal.timeout(90000)
+      });
+    } catch (e) {
+      // Timeout o rete: come un 503, si passa al modello successivo.
+      if (attempt < MODELS.length * 2) { mi++; console.log(`${model}: ${e.name === 'TimeoutError' ? 'timeout' : e.message}, passo a ${MODELS[mi % MODELS.length]}`); continue; }
+      throw e;
+    }
     if (r.ok) { const d = await r.json(); return (d.candidates?.[0]?.content?.parts ?? []).map((p) => p.text ?? '').join(''); }
     const body = await r.text();
     if (r.status === 429) {

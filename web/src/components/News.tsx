@@ -22,6 +22,8 @@ export function News({ live, canEdit, canDelete, notify, items }: { live: boolea
   // Admin: tutti i passi. Lettori ed editor: solo il passo 3 "Raoul News AI 24".
   const visible = canDelete ? STEPS.map((_, j) => j) : [2];
   const [i, setI] = useState(visible[0]);
+  const [focus, setFocus] = useState<{ step: number; id: string } | null>(null);
+  const jump = (step: number, id: string) => { setFocus({ step, id }); go(step); };
   const [cabin, setCabin] = useState<{ n: NewsItem; ai?: NewsAi } | null>(null);
   const [rows, setRows] = useState<SourceRow[]>(live ? [] : STATIC);
   const [editing, setEditing] = useState<SourceRow | null>(null);
@@ -85,8 +87,8 @@ export function News({ live, canEdit, canDelete, notify, items }: { live: boolea
                 ))}</tbody>
               </table>
             </div>
-          </> : i === 1 ? <NewsDashboard items={items} isAdmin={canDelete} live={live} notify={notify} />
-            : i === 2 ? <TopNews items={items} isAdmin={canDelete} live={live} notify={notify} onCreateContent={(n, ai) => { setCabin({ n, ai }); go(3); }} />
+          </> : i === 1 ? <NewsDashboard items={items} isAdmin={canDelete} live={live} notify={notify} openId={focus?.step === 1 ? focus.id : undefined} onGoTop={(id) => jump(2, id)} />
+            : i === 2 ? <TopNews items={items} isAdmin={canDelete} live={live} notify={notify} openId={focus?.step === 2 ? focus.id : undefined} onGoDash={visible.includes(1) ? (id) => jump(1, id) : undefined} onCreateContent={(n, ai) => { setCabin({ n, ai }); go(3); }} />
             : i === 3 ? <SocialCabin n={cabin?.n ?? null} ai={cabin?.ai} onBack={() => go(2)} /> : <p className="lead">Sezione in preparazione.</p>}
         </section>
       </div>

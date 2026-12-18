@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { PromptTemplate } from '../../../shared/core';
 import { cachedNews, loadNews, type NewsFile, type NewsItem } from '../newsStore';
 import { AI_V, NEWS_CATEGORIES, OPINION_MIN, indexColor, loadOpinion, raoulIndex, saveOpinion, writeMessage, type NewsAi } from '../newsAi';
@@ -25,9 +25,10 @@ function IndexBadge({ v, big, prov }: { v: number; big?: boolean; prov?: boolean
 }
 
 interface Props { items: PromptTemplate[]; isAdmin: boolean; live: boolean; notify: (m: string) => void; onCreateContent: (n: NewsItem, ai?: NewsAi) => void }
-type DashProps = Omit<Props, 'onCreateContent'>;
+type DashProps = Omit<Props, 'onCreateContent'> & { openId?: string; onGoTop?: (id: string) => void };
+type TopProps = Props & { openId?: string; onGoDash?: (id: string) => void };
 
-export function NewsDashboard({ items: catalog, isAdmin, live, notify }: DashProps) {
+export function NewsDashboard({ items: catalog, isAdmin, live, notify, openId, onGoTop }: DashProps) {
   const [data, setData] = useState<NewsFile | null | undefined>(() => cachedNews() ?? undefined);
   const [err, setErr] = useState('');
   const [q, setQ] = useState('');
@@ -44,6 +45,7 @@ export function NewsDashboard({ items: catalog, isAdmin, live, notify }: DashPro
   useEffect(() => setPage(1), [q, cats, src, range, minIdx, entity]);
 
   const items = useMemo(() => data?.items ?? [], [data]);
+  useEffect(() => { if (openId) { const x = items.find((n) => n.id === openId); if (x) setOpen(x); } }, [openId, items]);
   const ai = useMemo(() => new Map(items.filter((n) => n.ai?.titleIt && (n.ai.v ?? 0) >= AI_V && n.inDash !== false).map((n) => [n.id, n.ai as NewsAi])), [items]);
   const idx = useMemo(() => new Map(items.map((n) => [n.id, raoulIndex(n, ai.get(n.id))])), [items, ai]);
   const enr = data?.enrichment;
@@ -119,7 +121,8 @@ export function NewsDashboard({ items: catalog, isAdmin, live, notify }: DashPro
     {failed.length > 0 && <details className="news-report"><summary>{failed.length} feed non raggiunti all'ultimo giro</summary>
       <ul>{failed.map((f) => <li key={f.feed}>{f.source}: {f.feed} ({f.error})</li>)}</ul></details>}
     {open && <Detail n={open} ai={ai.get(open.id)} all={items} aiMap={ai} index={idx.get(open.id) ?? 0} catalog={catalog} isAdmin={isAdmin} live={live} notify={notify} pendingNote={pendingNote}
-      onClose={() => setOpen(null)} onOpen={setOpen} onEntity={(e) => { setEntity(e); setRange('30'); setOpen(null); }} onCreate={() => undefined} />}
+      onClose={() => setOpen(null)} onOpen={setOpen} onEntity={(e) => { setEntity(e); setRange('30'); setOpen(null); }} onCreate={() => undefined}
+      extra={onGoTop && Object.values(data.picks ?? {}).some((l) => l.includes(open.id)) ? <button className="btn btn-ghost" onClick={() => onGoTop(open.id)}>Vedi in Raoul News AI 24 →</button> : null} />}
   </>;
 }
 
@@ -134,8 +137,8 @@ function related(n: NewsItem, all: NewsItem[], ai: Map<string, NewsAi>): NewsIte
   return [...same, ...scored].slice(0, 3);
 }
 
-function Detail({ n, ai, all, aiMap, index, catalog, isAdmin, live, notify, pendingNote, onClose, onOpen, onEntity, onCreate, actions }: {
-  actions?: boolean; n: NewsItem; ai?: NewsAi; pendingNote: string; all: NewsItem[]; aiMap: Map<string, NewsAi>; index: number; catalog: PromptTemplate[]; isAdmin: boolean; live: boolean; notify: (m: string) => void;
+function Detail({ n, ai, all, aiMap, index, catalog, isAdmin, live, notify, pendingNote, onClose, onOpen, onEntity, onCreate, actions, extra }: {
+  actions?: boolean; extra?: ReactNode; n: NewsItem; ai?: NewsAi; pendingNote: string; all: NewsItem[]; aiMap: Map<string, NewsAi>; index: number; catalog: PromptTemplate[]; isAdmin: boolean; live: boolean; notify: (m: string) => void;
   onClose: () => void; onOpen: (n: NewsItem) => void; onEntity: (e: string) => void; onCreate: () => void;
 }) {
   const [op, setOp] = useState('');
@@ -182,7 +185,7 @@ function Detail({ n, ai, all, aiMap, index, catalog, isAdmin, live, notify, pend
           <div><dt>Fonte</dt><dd>{n.source} · {n.category}</dd></div>
           <div><dt>Raoul Index</dt><dd>{index} su 100{typeof n.index !== 'number' && <span className="meta"> (provvisorio, in attesa dell'agente Raoul Index)</span>}</dd></div>
         </dl>
-        {!actions && <div className="modal-actions"><span className="spacer" /><a className="btn btn-primary" href={n.url} target="_blank" rel="noopener noreferrer">Leggi la fonte →</a></div>}
+        {(extra || !actions) && <div className="modal-actions"><span className="spacer" />{extra}{!actions && <a className="btn btn-primary" href={n.url} target="_blank" rel="noopener noreferrer">Leggi la fonte →</a>}</div>}
       </section>
 
       <section className="detail-area">
@@ -262,11 +265,12 @@ function Calendar({ marked, value, onChange }: { marked: Set<string>; value: str
 }
 
 /** Sezione Raoul News AI 24: le notizie scelte dall'agente Selezione (al massimo 5 al giorno, Index almeno 80), con l'area Azione. */
-export function TopNews({ items: catalog, isAdmin, live, notify, onCreateContent }: Props) {
+export function TopNews({ items: catalog, isAdmin, live, notify, onCreateContent, openId, onGoDash }: TopProps) {
   const [data, setData] = useState<NewsFile | null | undefined>(() => cachedNews() ?? undefined);
   const [open, setOpen] = useState<NewsItem | null>(null);
   useEffect(() => { loadNews().then(setData).catch(() => setData((x) => x ?? null)); }, []);
   const items = useMemo(() => data?.items ?? [], [data]);
+  useEffect(() => { if (openId) { const x = items.find((n) => n.id === openId); if (x) setOpen(x); } }, [openId, items]);
   const ai = useMemo(() => new Map(items.filter((n) => n.ai?.titleIt && (n.ai.v ?? 0) >= AI_V && n.inDash !== false).map((n) => [n.id, n.ai as NewsAi])), [items]);
   const byId = useMemo(() => new Map(items.map((n) => [n.id, n])), [items]);
   const [day, setDay] = useState('');
@@ -298,7 +302,8 @@ export function TopNews({ items: catalog, isAdmin, live, notify, onCreateContent
       })}</div>
     </section>)}
     {open && <Detail actions n={open} ai={ai.get(open.id)} all={items} aiMap={ai} index={open.index ?? 0} catalog={catalog} isAdmin={isAdmin} live={live} notify={notify} pendingNote=""
-      onClose={() => setOpen(null)} onOpen={setOpen} onEntity={() => undefined} onCreate={() => { onCreateContent(open, ai.get(open.id)); setOpen(null); }} />}
+      onClose={() => setOpen(null)} onOpen={setOpen} onEntity={() => undefined} onCreate={() => { onCreateContent(open, ai.get(open.id)); setOpen(null); }}
+      extra={onGoDash ? <button className="btn btn-ghost" onClick={() => onGoDash(open.id)}>Apri nella Dashboard →</button> : null} />}
   </>;
 }
 

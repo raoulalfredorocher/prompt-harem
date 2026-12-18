@@ -203,7 +203,7 @@ async function select(data, status) {
   // Un solo articolo per evento: la fonte primaria (laboratorio), poi l'Index più alto, poi il più vecchio.
   const prim = (n) => (/Lab Primari/i.test(n.category) ? 1 : 0);
   const rep = new Map();
-  for (const n of data.items.filter((x) => x.inDash && typeof x.index === 'number').sort((a, b) => prim(b) - prim(a) || b.index - a.index || a.date.localeCompare(b.date))) if (!rep.has(n.event)) rep.set(n.event, n.id);
+  for (const n of data.items.filter((x) => x.inDash && typeof x.index === 'number' && x.index >= r.minIndex).sort((a, b) => prim(b) - prim(a) || b.index - a.index || a.date.localeCompare(b.date))) if (!rep.has(n.event)) rep.set(n.event, n.id);
   const byDay = {};
   for (const n of data.items) if (n.inDash && typeof n.index === 'number' && n.index >= r.minIndex && rep.get(n.event) === n.id) (byDay[romeDay(n.date)] ??= []).push(n);
   for (const [d, l] of Object.entries(byDay)) {

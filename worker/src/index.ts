@@ -48,7 +48,21 @@ async function route(request: Request, env: Env): Promise<Response> {
   throw new HttpError(404, 'Percorso non trovato');
 }
 
+/** Avvio dei giri di Raoul News AI 24 (cron del Worker, più puntuale del cron di GitHub). Apify solo nel giro del mattino. */
+async function dispatchNews(cron: string, env: Env): Promise<void> {
+  if (!env.GH_DISPATCH_TOKEN) { console.log('GH_DISPATCH_TOKEN assente: giro non avviato'); return; }
+  const r = await fetch('https://api.github.com/repos/raoulalfredorocher/prompt-harem/actions/workflows/news.yml/dispatches', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${env.GH_DISPATCH_TOKEN}`, Accept: 'application/vnd.github+json', 'User-Agent': 'prompt-harem-worker', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ref: 'main', inputs: { apify: cron.startsWith('20 3') ? 'on' : 'off' } })
+  });
+  console.log(`Giro notizie (${cron}): GitHub HTTP ${r.status}`);
+}
+
 export default {
+  async scheduled(event: ScheduledController, env: Env): Promise<void> {
+    await dispatchNews(event.cron, env);
+  },
   async fetch(request: Request, env: Env): Promise<Response> {
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
     let res: Response;

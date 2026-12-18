@@ -9,12 +9,15 @@
 name: Raccolta notizie
 
 on:
+  # Gli orari li dà il cron del Worker Cloudflare (worker/wrangler.toml), che avvia il job con workflow_dispatch.
+  # Il cron di GitHub resta solo come riserva serale, perché GitHub ritarda o salta i giri quando è carico.
   schedule:
-    - cron: '20 3 * * *'
-    - cron: '20 5 * * *' # recupero se GitHub ritarda o salta il giro delle 03:20
-    - cron: '30 11 * * *'
-    - cron: '30 17 * * *'
+    - cron: '45 18 * * *'
   workflow_dispatch:
+    inputs:
+      apify:
+        description: 'Leggi gli account X con Apify (on/off)'
+        default: 'on'
   push:
     branches: [main]
     paths: ['news/**', '.github/workflows/news.yml']
@@ -44,7 +47,7 @@ jobs:
         env:
           # Apify (account X) una volta al giorno: giro delle 04:30 UTC e avvio manuale, mai sui push.
           APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
-          APIFY: ${{ (github.event.schedule == '20 3 * * *' || github.event_name == 'workflow_dispatch') && 'on' || 'off' }}
+          APIFY: ${{ (github.event_name == 'workflow_dispatch' && inputs.apify != 'off') && 'on' || 'off' }}
       - name: Traduzione e classificazione in italiano
         if: hashFiles('data/news.json') != ''
         run: node news/enrich.mjs data/news.json

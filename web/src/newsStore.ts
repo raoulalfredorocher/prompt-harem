@@ -44,7 +44,7 @@ export const saveSource = (r: SourceRow) => setDoc(doc(col, r.id || doc(col).id)
 export const deleteSource = (id: string) => deleteDoc(doc(col, id));
 
 /* ---------- notizie raccolte dal job giornaliero ---------- */
-export interface NewsItem { id: string; title: string; url: string; source: string; sourceId: string; category: string; market: string; date: string; excerpt: string; image: string; lang?: string; readMin?: number | null; cluster?: string; coverage?: number; kwCategories?: string[]; index?: number; inDash?: boolean; ai?: import('./newsAi').NewsAi }
+export interface NewsItem { id: string; title: string; url: string; source: string; sourceId: string; category: string; market: string; date: string; excerpt: string; image: string; lang?: string; readMin?: number | null; cluster?: string; event?: string; coverage?: number; kwCategories?: string[]; index?: number; inDash?: boolean; ai?: import('./newsAi').NewsAi }
 export interface NewsFile { picks?: Record<string, string[]>; updatedAt: string; sources: number; added: number; items: NewsItem[]; enrichment?: { at: string; done: number; pending: number; error: string }; report: { source: string; feed: string; ok: boolean; error?: string; added?: number }[] }
 
 export const NEWS_URL = 'https://raw.githubusercontent.com/raoulalfredorocher/prompt-harem/news-data/news.json';

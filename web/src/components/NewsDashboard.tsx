@@ -20,6 +20,27 @@ function nextRun(): string {
   return d.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
 }
 
+/** Una card per notizia: articoli sullo stesso evento (o con titolo quasi uguale) uniti, con la fonte migliore in evidenza. */
+const PRIMARY = /Lab Primari|Istituti/i;
+function groupSame(list: NewsItem[], idx: Map<string, number>): { rep: NewsItem; others: NewsItem[] }[] {
+  const parent = new Map<string, string>();
+  const find = (k: string): string => { const p = parent.get(k) ?? k; if (p === k) return k; const r = find(p); parent.set(k, r); return r; };
+  const join = (a: string, b: string) => { const x = find(a), y = find(b); if (x !== y) parent.set(y, x); };
+  const seen = new Map<string, string>();
+  for (const n of list) for (const k of [n.event && `e:${n.event}`, n.cluster && `c:${n.cluster}`]) {
+    if (!k) continue;
+    const prev = seen.get(k); if (prev) join(prev, n.id); else seen.set(k, n.id);
+  }
+  const groups = new Map<string, NewsItem[]>();
+  for (const n of list) { const r = find(n.id); groups.set(r, [...(groups.get(r) ?? []), n]); }
+  const score = (n: NewsItem) => (idx.get(n.id) ?? 0) * 10 + (PRIMARY.test(n.category) ? 5 : 0);
+  const order = new Map(list.map((n, i) => [n.id, i]));
+  return [...groups.values()].map((g) => {
+    const s = [...g].sort((a, b) => score(b) - score(a) || a.date.localeCompare(b.date));
+    return { rep: s[0], others: s.slice(1), pos: Math.min(...g.map((n) => order.get(n.id) ?? 0)) };
+  }).sort((a, b) => a.pos - b.pos).map(({ rep, others }) => ({ rep, others }));
+}
+
 function IndexBadge({ v, big, prov }: { v: number; big?: boolean; prov?: boolean }) {
   return <span className={`rindex ${big ? 'rindex-big' : ''}`} style={{ background: prov ? '#b8b8b8' : indexColor(v) }} title={prov ? 'Raoul Index provvisorio: l\'agente non l\'ha ancora calcolato' : 'Raoul Index'}>{prov ? `~${v}` : v}</span>;
 }
@@ -72,6 +93,7 @@ export function NewsDashboard({ items: catalog, isAdmin, live, notify, openId, o
       : b.date.localeCompare(a.date));
   }, [items, ai, idx, q, cats, src, range, minIdx, entity, sort]);
 
+  const cards = useMemo(() => groupSame(visible, idx), [visible, idx]);
   const failed = (data?.report ?? []).filter((r) => !r.ok);
   if (data === undefined) return <p className="lead">Caricamento delle notizie…</p>;
   if (!data) return <p className="lead">{err ? `Notizie non disponibili (${err}).` : 'La prima raccolta non è ancora avvenuta.'}</p>;
@@ -89,10 +111,10 @@ export function NewsDashboard({ items: catalog, isAdmin, live, notify, openId, o
       {NEWS_CATEGORIES.map((c) => <button key={c} className={`tag ${cats.includes(c) ? 'tag-on' : ''}`} aria-pressed={cats.includes(c)} onClick={() => setCats(cats.includes(c) ? cats.filter((x) => x !== c) : [...cats, c])}>{c}</button>)}
       {cats.length > 0 && <button className="link-btn" onClick={() => setCats([])}>Tutte le categorie</button>}
     </div>
-    <p className="result-count">{visible.length} notizie</p>
-    {visible.length === 0 ? <p className="empty">Nessuna notizia per questi filtri.</p> : (
+    <p className="result-count">{cards.length} notizie{cards.length < visible.length ? ` (${visible.length} articoli)` : ''}</p>
+    {cards.length === 0 ? <p className="empty">Nessuna notizia per questi filtri.</p> : (
       <div className="grid news-grid">
-        {visible.slice(0, page * PAGE).map((x) => {
+        {cards.slice(0, page * PAGE).map(({ rep: x, others }) => {
           const a = ai.get(x.id);
           const v = idx.get(x.id) ?? 0;
           return (
@@ -100,7 +122,7 @@ export function NewsDashboard({ items: catalog, isAdmin, live, notify, openId, o
               <div className="card-top">
                 {catsOf(x).map((c) => <span key={c} className="badge badge-type">{c}</span>)}
                 <span className="spacer" />
-                {(x.coverage ?? 1) > 1 && <span className="meta">{x.coverage} fonti</span>}
+                {others.length > 0 && <span className="meta">{others.length + 1} articoli</span>}
                 <time className="meta" dateTime={x.date}>{fmtDay(x.date)}</time>
                 <IndexBadge v={v} prov={typeof x.index !== 'number'} />
               </div>
@@ -109,6 +131,7 @@ export function NewsDashboard({ items: catalog, isAdmin, live, notify, openId, o
                 {x.image && <img className="news-img" src={x.image} alt="" loading="lazy" referrerPolicy="no-referrer" onError={(e) => { e.currentTarget.style.display = 'none'; }} />}
                 {(a?.summary || x.excerpt) && <p className="card-desc">{a?.summary || x.excerpt}</p>}
               </div>
+              {others.length > 0 && <p className="news-also">Anche su: {others.map((o, i) => <span key={o.id}>{i > 0 && ', '}<a href={o.url} target="_blank" rel="noopener noreferrer" title={ai.get(o.id)?.titleIt || o.title}>{o.source}</a></span>)}</p>}
               <footer className="card-foot">
                 <strong className="news-source">{x.source}</strong>
                 <span className="spacer" />
@@ -122,7 +145,7 @@ export function NewsDashboard({ items: catalog, isAdmin, live, notify, openId, o
         })}
       </div>
     )}
-    {visible.length > page * PAGE && <div className="more"><button className="btn btn-ghost" onClick={() => setPage(page + 1)}>Mostra altre {Math.min(PAGE, visible.length - page * PAGE)} notizie</button></div>}
+    {cards.length > page * PAGE && <div className="more"><button className="btn btn-ghost" onClick={() => setPage(page + 1)}>Mostra altre {Math.min(PAGE, cards.length - page * PAGE)} notizie</button></div>}
     {failed.length > 0 && <details className="news-report"><summary>{failed.length} feed non raggiunti all'ultimo giro</summary>
       <ul>{failed.map((f) => <li key={f.feed}>{f.source}: {f.feed} ({f.error})</li>)}</ul></details>}
     {open && <Detail n={open} ai={ai.get(open.id)} all={items} aiMap={ai} index={idx.get(open.id) ?? 0} catalog={catalog} isAdmin={isAdmin} live={live} notify={notify} pendingNote={pendingNote}
@@ -149,8 +172,8 @@ function Feedback({ n, ai, index, live, notify }: { n: NewsItem; ai?: NewsAi; in
 }
 
 function related(n: NewsItem, all: NewsItem[], ai: Map<string, NewsAi>): NewsItem[] {
-  const same = n.cluster ? all.filter((x) => x.cluster === n.cluster && x.id !== n.id) : [];
-  if (same.length >= 2) return same.slice(0, 3);
+  const same = all.filter((x) => x.id !== n.id && ((n.event && x.event === n.event) || (n.cluster && x.cluster === n.cluster)));
+  if (same.length >= 2) return same.slice(0, 6);
   const mine = new Set((ai.get(n.id)?.entities ?? []).map((e) => e.name.toLowerCase()));
   const t0 = Date.parse(n.date);
   const scored = all.filter((x) => x.id !== n.id && !same.includes(x) && Math.abs(Date.parse(x.date) - t0) < 4 * 864e5)

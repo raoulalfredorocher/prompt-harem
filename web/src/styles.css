@@ -380,6 +380,8 @@ textarea.mono { font: 0.9rem/1.6 var(--font-mono); }
 .news-img { width: 120px; height: 84px; object-fit: cover; border-radius: 12px; flex: none; background: var(--bg); }
 .news-card .card-desc { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; font-size: 0.95rem; }
 .news-source { font-size: 0.9rem; }
+.news-also { margin: 0.25rem 0 0; font-size: 0.85rem; color: var(--muted, #6b6b6b); }
+.news-also a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
 .news-report { margin-top: 20px; color: var(--muted); font-size: 0.9rem; }
 .news-card .card-foot a.btn { text-decoration: none; }
 .news-title-btn { all: unset; cursor: pointer; }

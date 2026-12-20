@@ -15,7 +15,8 @@ const CLASS_MS = 14 * 60e3; // la classificazione si ferma qui: il resto del tem
 // Versione della classificazione: le notizie elaborate con una versione precedente vengono rielaborate.
 const AI_V = 3; // 3: riassunto dal testo completo dell'articolo
 const RECENT_DAYS = 0; // nessuna rielaborazione delle notizie passate (costo in token)
-const FULL_TEXT = false; // lettura dell'articolo sospesa: Raoul deciderà su quali notizie farla
+const FULL_TEXT = false; // in classificazione si usa solo l'estratto del feed
+const FULL_MIN_INDEX = 60; // scelta di Raoul: articolo letto per intero solo con Raoul Index >= 60
 export const CATEGORIES = ['Modelli', 'Governo e Sicurezza', 'Business', 'Nuove capabilities', 'Claude', 'GPT', 'Cina'];
 const SENTIMENTS = ['Fattuale', 'Hype', 'Critico', 'Allarmistico'];
 const here = (p) => new URL(p, import.meta.url);
@@ -208,6 +209,35 @@ async function scoreIndex(data, model, status, t0) {
   }
 }
 
+/* ---------- riassunto completo dall'articolo (capability di arricchimento con il campo text) ---------- */
+async function fullPass(data, model, status, t0) {
+  const todo = data.items.filter((n) => n.inDash && typeof n.index === 'number' && n.index >= FULL_MIN_INDEX && n.ai && !n.ai.full);
+  if (!todo.length) return;
+  const f = await pub();
+  const cap = f.capability?.stringValue?.includes('campo text') ? f.capability.stringValue : JSON.parse(await readFile(here('../seed/news-catalog.json'), 'utf8')).items.find((t) => t.id === 'news-capability-arricchimento').body;
+  const rules = f.translationRules?.stringValue || TRANSLATION_RULES;
+  console.log(`Riassunti completi da fare: ${todo.length}`);
+  let done = 0;
+  for (let k = 0; k < todo.length; k += 5) {
+    if (Date.now() - t0 > BUDGET_MS) break;
+    const batch = todo.slice(k, k + 5);
+    const texts = await Promise.all(batch.map((n) => articleText(n.url)));
+    const input = batch.map((n, j) => ({ id: n.id, title: n.title, excerpt: n.excerpt.slice(0, 600), text: texts[j], source: n.source, lang: n.lang ?? '' }));
+    try {
+      let arr = JSON.parse((await generate(model, cap.replace('{{regole_traduzione}}', rules).replace('{{notizie}}', JSON.stringify(input, null, 1)))).replace(/^```(?:json)?|```$/g, ''));
+      if (!Array.isArray(arr)) arr = Object.values(arr).find(Array.isArray) ?? [];
+      arr.forEach((x, j) => {
+        const it = batch.find((b) => b.id === x?.id) ?? batch[j];
+        const v = it && clean(x ?? {}, model);
+        if (v?.titleIt) { const t = texts[batch.indexOf(it)]; it.ai = { ...v, full: true, ...(t ? {} : { noText: true }) }; done++; }
+      });
+    } catch (e) { if (e instanceof Quota) break; console.log(`Riassunti completi, lotto non riuscito: ${e.message}`); }
+    await sleep(GAP_MS);
+  }
+  status.full = done;
+  console.log(`Riassunti completi: ${done}`);
+}
+
 /* ---------- agente Selezione: al massimo maxPerDay notizie al giorno con Index >= minIndex ---------- */
 async function select(data, status) {
   const { body, from } = await catalogBody('selection', 'news-agente-selezione');
@@ -317,6 +347,10 @@ async function main() {
   }
   try { if (KEY && !model) model = await pickModel(); } catch { /* senza modello si ricalcola solo la parte deterministica */ }
   try { await scoreIndex(data, model, status, t0); } catch (e) { console.log(`Raoul Index non calcolato: ${e.message}`); }
+  // Riassunto completo (articolo letto per intero) solo per le notizie con Index >= FULL_MIN_INDEX, poi Index ricalcolato.
+  if (model) {
+    try { await fullPass(data, model, status, t0); await scoreIndex(data, model, status, t0); } catch (e) { console.log(`Riassunti completi non riusciti: ${e.message}`); }
+  }
   try { await select(data, status); } catch (e) { console.log(`Selezione non riuscita: ${e.message}`); }
   status.pending = data.items.filter((i) => i.inDash && (i.ai?.v ?? 0) < 2).length;
   if (!status.pending) status.error = '';

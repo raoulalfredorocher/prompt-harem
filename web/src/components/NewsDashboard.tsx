@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { PromptTemplate } from '../../../shared/core';
 import { cachedNews, loadNews, type NewsFile, type NewsItem } from '../newsStore';
-import { AI_V, NEWS_CATEGORIES, OPINION_MIN, indexColor, hideNews, loadFeedback, loadHidden, loadOpinion, raoulIndex, saveFeedback, type NewsFeedback, saveOpinion, writeMessage, type NewsAi } from '../newsAi';
+import { AI_V, NEWS_CATEGORIES, OPINION_MIN, indexColor, exportFeedback, hideNews, loadFeedback, loadHidden, loadOpinion, raoulIndex, saveFeedback, type NewsFeedback, saveOpinion, writeMessage, type NewsAi } from '../newsAi';
 import { Modal } from './Modal';
 
 const RANGES = [{ k: '1', l: 'Ultime 24 ore', d: 1 }, { k: '3', l: 'Ultimi 3 giorni', d: 3 }, { k: '7', l: 'Ultimi 7 giorni', d: 7 }, { k: '30', l: 'Ultimi 30 giorni', d: 30 }];
@@ -81,6 +81,7 @@ export function NewsDashboard({ items: catalog, isAdmin, live, notify, openId, o
       <select value={range} onChange={(e) => setRange(e.target.value)} aria-label="Periodo">{RANGES.map((r) => <option key={r.k} value={r.k}>{r.l}</option>)}</select>
       <select value={minIdx} onChange={(e) => setMinIdx(e.target.value)} aria-label="Raoul Index">{INDEX.map((r) => <option key={r.k} value={r.k}>{r.l}</option>)}</select>
       <select value={sort} onChange={(e) => setSort(e.target.value)} aria-label="Ordina"><option value="new">Più recenti</option><option value="old">Meno recenti</option><option value="az">Titolo A-Z</option><option value="index">Raoul Index decrescente</option><option value="indexAsc">Raoul Index crescente</option></select>
+      {isAdmin && <button className="btn btn-ghost" onClick={async () => { try { notify(`Esportati ${await exportFeedback()} feedback`); } catch { notify('Esportazione non riuscita'); } }}>Esporta feedback</button>}
       {isAdmin && <span className="news-status" title={`Aggiornato ${fmt(data.updatedAt)} · ${data.sources} fonti attive · ${hidden} notizie in attesa di traduzione${enr?.error ? ` · ${enr.error}` : ''} · prossimo giro alle ${nextRun()}`} aria-label="Stato della raccolta">ⓘ</span>}
       <select value={src} onChange={(e) => setSrc(e.target.value)} aria-label="Fonte"><option value="">Tutte le fonti</option>{srcs.map((c) => <option key={c}>{c}</option>)}</select>
       {entity && <button className="tag tag-on" onClick={() => setEntity('')}>{entity} ✕</button>}
@@ -138,7 +139,7 @@ function Feedback({ n, ai, index, live, notify }: { n: NewsItem; ai?: NewsAi; in
     const next = { ...fb, [k]: fb[k] === v ? undefined : v } as NewsFeedback;
     const clean = Object.fromEntries(Object.entries(next).filter(([, x]) => x)) as NewsFeedback;
     setFb(clean);
-    try { await saveFeedback(n, ai, index, clean); notify('Feedback salvato'); } catch { notify('Feedback non salvato'); }
+    try { await saveFeedback(n, ai, index, clean); notify('Feedback salvato'); exportFeedback().catch(() => undefined); } catch { notify('Feedback non salvato'); }
   };
   const B = (k: keyof NewsFeedback, v: string, l: string) => <button className={`tag ${fb[k] === v ? 'tag-on' : ''}`} aria-pressed={fb[k] === v} onClick={() => set(k, v)}>{l}</button>;
   return <section className="detail-area feedback" id="news-feedback">

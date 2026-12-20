@@ -149,6 +149,13 @@ export function saveFeedback(n: NewsItem, ai: NewsAi | undefined, indexValue: nu
     categories: ai?.categories ?? [], event: (n as NewsItem & { event?: string }).event ?? '', ix: (n as NewsItem & { ix?: unknown }).ix ?? null, updatedAt: Date.now()
   });
 }
+/** Copia dei feedback in public/newsFeedback, leggibile dal job e da Claude per ricalibrare Index e selezione. */
+export async function exportFeedback(): Promise<number> {
+  const snap = await getDocs(collection(db, 'newsFeedback'));
+  const items = snap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((x) => (x as NewsFeedback).news || (x as NewsFeedback).index);
+  await setDoc(doc(db, 'public', 'newsFeedback'), { json: JSON.stringify(items), count: items.length, at: Date.now() });
+  return items.length;
+}
 export const saveOpinion = (id: string, text: string) => setDoc(doc(db, 'newsOpinions', id), { text, updatedAt: Date.now() });
 
 /* ---------- Raoul Index (formula provvisoria: i criteri definitivi si decideranno con Raoul) ---------- */

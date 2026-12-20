@@ -116,7 +116,7 @@ service cloud.firestore {
     // Prompt usati dal job notturno delle notizie (capability di arricchimento, regole di traduzione): li scrive l'app dell'admin.
     match /public/{id} {
       allow read: if true;
-      allow write: if isOwner() && id == 'newsPrompts';
+      allow write: if isOwner() && id in ['newsPrompts', 'newsFeedback'];
     }
 
     match /{document=**} {

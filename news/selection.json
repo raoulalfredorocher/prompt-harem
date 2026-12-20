@@ -1,6 +1,6 @@
 {
   "note": "Fonti attive per la raccolta automatica (numero di riga della tabella Le fonti). Le righe X / Twitter senza feed si leggono con Apify. Applicate dall'app all'apertura; poi si modificano dall'interfaccia.",
-  "version": 3,
+  "version": 4,
   "sources": [
     {
       "n": 1,
@@ -113,12 +113,6 @@
         "https://restofworld.org/feed/latest/"
       ],
       "filterAI": true
-    },
-    {
-      "n": 67,
-      "feeds": [
-        "https://simonwillison.net/atom/everything/"
-      ]
     },
     {
       "n": 68,

@@ -151,7 +151,7 @@ async function pub() {
 async function catalogBody(field, id) {
   const f = await pub();
   // Copie del catalogo superate da una versione approvata più recente nel repo: vale il repo finché l'app non ripubblica.
-  const stale = field === 'index' && !/In caso di dubbio, false/.test(f[field]?.stringValue ?? '');
+  const stale = field === 'index' && !/<taste>/.test(f[field]?.stringValue ?? '');
   if (f[field]?.stringValue && !stale) return { body: f[field].stringValue, from: 'catalogo' };
   const cat = JSON.parse(await readFile(here('../seed/news-catalog.json'), 'utf8'));
   return { body: cat.items.find((t) => t.id === id).body, from: 'copia nel repo' };
@@ -160,22 +160,38 @@ const block = (body, tag) => JSON.parse(body.match(new RegExp(`<${tag}>([\\s\\S]
 
 /* ---------- agente Raoul Index ---------- */
 const AUTH = (cat) => (/Lab Primari|Istituti/i.test(cat) ? 1 : /Blog|Paper/i.test(cat) ? 0.7 : /Testate/i.test(cat) ? 0.6 : 0.5);
+/* Peso della fonte imparato dai feedback di Raoul (public/newsFeedback): quota di "ok" con media prudente. */
+let SRC = new Map();
+async function loadSourcePrior(k = 3) {
+  try {
+    const r = await fetch(`https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(default)/documents/public/newsFeedback?key=${WEB_KEY}`);
+    if (!r.ok) return;
+    const list = JSON.parse((await r.json()).fields?.json?.stringValue ?? '[]');
+    const agg = new Map();
+    for (const f of list) if (f.source && (f.news === 'ok' || f.news === 'ko')) { const a = agg.get(f.source) ?? [0, 0]; a[f.news === 'ok' ? 0 : 1]++; agg.set(f.source, a); }
+    SRC = new Map([...agg].map(([s, [ok, ko]]) => [s, (ok + k / 2) / (ok + ko + k)]));
+    console.log(`Peso delle fonti dai feedback: ${list.length} voti, ${SRC.size} fonti`);
+  } catch (e) { console.log(`Feedback non leggibili: ${e.message}`); }
+}
+const srcScore = (n) => SRC.get(n.source) ?? 0.5;
 function computeIndex(n, w, pre = false) {
   const hay = [n.source, n.title, n.ai?.titleIt, ...(n.ai?.entities ?? []).map((e) => e.name)].join(' ').toLowerCase();
   const vendor = (w.vendors ?? []).some((v) => hay.includes(String(v).toLowerCase())) ? 1 : 0;
   const cov = Math.min(1, Math.max(0, ((n.coverage ?? 1) - 1) / Math.max(1, (w.coverageFull ?? 4) - 1)));
   // pre: stima senza LLM (giudizi medi), per scegliere le notizie da elaborare.
   const s = pre ? { impact: 5, novelty: 5, relevance: 5, hype: 0 } : n.ix ?? { impact: 0, novelty: 0, relevance: 0, hype: 0 };
-  const v = vendor * w.vendor + cov * w.coverage + (s.impact / 10) * w.impact + (s.novelty / 10) * w.novelty + (s.relevance / 10) * w.relevance + AUTH(n.category) * w.authority - (s.hype / 10) * w.hype;
+  const v = vendor * w.vendor + cov * w.coverage + (s.impact / 10) * w.impact + (s.novelty / 10) * w.novelty + (s.relevance / 10) * w.relevance + (w.source ? srcScore(n) * w.source : AUTH(n.category) * (w.authority ?? 0)) - (s.hype / 10) * w.hype;
   return Math.max(1, Math.min(100, Math.round(v)));
 }
-const IX_V = 3;
+const IX_V = 4;
+const IX_REDO_DAYS = 7; // nuova versione del prompt: si rivalutano solo le notizie degli ultimi 7 giorni (token)
 const romeDay = (d) => new Date(d).toLocaleDateString('sv-SE', { timeZone: 'Europe/Rome' });
 async function scoreIndex(data, model, status, t0) {
   const { body, from } = await catalogBody('index', 'news-agente-raoul-index');
   const w = block(body, 'weights');
   status.indexPrompt = from;
-  const todo = data.items.filter((i) => i.inDash && (i.ai?.v ?? 0) >= 2 && i.ix?.v !== IX_V);
+  const redo = Date.now() - IX_REDO_DAYS * 864e5;
+  const todo = data.items.filter((i) => i.inDash && (i.ai?.v ?? 0) >= 2 && (!i.ix || (i.ix.v !== IX_V && Date.parse(i.date) >= redo)));
   console.log(`Raoul Index: ${todo.length} da valutare (prompt: ${from})`);
   const tpl = body.replace(/<weights>[\s\S]*?<\/weights>/, '').replace(/<scoring>[\s\S]*?<\/scoring>/, '').replace(/<schedule>[\s\S]*?<\/schedule>/, '');
   for (let k = 0; k < todo.length && model; k += 20) {
@@ -186,7 +202,7 @@ async function scoreIndex(data, model, status, t0) {
       let arr = JSON.parse((await generate(model, tpl.replace('{{notizie}}', JSON.stringify(input, null, 1)))).replace(/^```(?:json)?|```$/g, ''));
       if (!Array.isArray(arr)) arr = Object.values(arr).find(Array.isArray) ?? [];
       const num = (x) => Math.max(0, Math.min(10, Math.round(Number(x) || 0)));
-      arr.forEach((x, j) => { const it = batch.find((b) => b.id === x?.id) ?? batch[j]; if (it) it.ix = { v: IX_V, impact: num(x.impact), novelty: num(x.novelty), relevance: num(x.relevance), hype: num(x.hype), event: typeof x.event === 'string' ? x.event.slice(0, 60) : '', launch: x.launch === true }; });
+      arr.forEach((x, j) => { const it = batch.find((b) => b.id === x?.id) ?? batch[j]; if (it) it.ix = { v: IX_V, impact: num(x.impact), novelty: num(x.novelty), relevance: num(x.relevance), hype: num(x.hype), event: typeof x.event === 'string' ? x.event.slice(0, 60) : '', launch: x.launch === true, niche: x.niche === true }; });
     } catch (e) { if (e instanceof Quota) { status.error = e.message; break; } console.log(`Index, lotto non valutato: ${e.message}`); }
     await sleep(GAP_MS);
   }
@@ -205,7 +221,11 @@ async function scoreIndex(data, model, status, t0) {
     const g = (groups.get(ev(n)) ?? [n]).filter((x) => Math.abs(Date.parse(x.date) - Date.parse(n.date)) <= H);
     n.event = ev(n) || n.id;
     n.evCoverage = Math.max(n.coverage ?? 1, new Set(g.map((x) => x.source)).size);
-    n.index = g.some(isLaunch) ? (w.launchIndex ?? 100) : computeIndex({ ...n, coverage: n.evCoverage }, w);
+    // 100 solo alla fonte primaria (il laboratorio stesso) di un lancio non di nicchia; terzi e nicchia launchOther (90).
+    const own = [...labs, ...(w.vendors ?? []).map((v) => String(v).toLowerCase())].some((l) => n.source.toLowerCase().includes(l));
+    const niche = g.some((x) => isLaunch(x) && x.ix.niche);
+    n.index = !g.some(isLaunch) ? computeIndex({ ...n, coverage: n.evCoverage }, w)
+      : own && !niche && !/^\[AINews\]/.test(n.title) ? (w.launchIndex ?? 100) : (w.launchOther ?? w.launchIndex ?? 100);
   }
 }
 
@@ -288,6 +308,7 @@ async function main() {
     }
   } catch (e) { console.log(`newsHidden non leggibile: ${e.message}`); }
   const status = { at: new Date().toISOString(), done: 0, pending: 0, error: '' };
+  await loadSourcePrior();
   // Massimo 50 notizie al giorno in Dashboard: l'LLM elabora solo le 50 candidate migliori di ogni giorno (pre-punteggio senza LLM).
   const { body: ixBody } = await catalogBody('index', 'news-agente-raoul-index');
   const W = block(ixBody, 'weights');

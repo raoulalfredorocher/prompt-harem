@@ -92,8 +92,20 @@ async function collectApify(now, xs) {
   if (!accounts.length) { console.log('Apify: nessun account X con Raccolta attiva.'); return { spent, items: [] }; }
   const day = new Date(now - 2 * 864e5).toISOString().slice(0, 10);
   const input = { searchTerms: accounts.map((a) => `from:${a.h} since:${day} -filter:replies -filter:retweets`), queryType: 'Latest', maxItems: sel.maxItemsPerHandle };
-  const r = await fetch(`${api}/acts/${sel.actor}/run-sync-get-dataset-items?timeout=280&maxTotalChargeUsd=${sel.maxRunUsd}`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(input), signal: AbortSignal.timeout(300000) });
-  if (!r.ok) throw new Error(`Apify HTTP ${r.status}: ${(await r.text()).slice(0, 200)}`);
+  // Un secondo tentativo se l'attore fallisce; nel log la causa riportata da Apify.
+  let r;
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    r = await fetch(`${api}/acts/${sel.actor}/run-sync-get-dataset-items?timeout=280&maxTotalChargeUsd=${sel.maxRunUsd}`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(input), signal: AbortSignal.timeout(300000) });
+    if (r.ok) break;
+    const body = await r.text();
+    const runId = body.match(/run ID: (\w+)/)?.[1];
+    if (runId) {
+      const log = await fetch(`${api}/logs/${runId}`, { headers: { Authorization: `Bearer ${token}` } }).then((x) => x.text()).catch(() => '');
+      console.log(`Apify, tentativo ${attempt} fallito. Ultime righe del log dell'attore:\n${log.split('\n').slice(-15).join('\n')}`);
+    }
+    if (attempt === 2) throw new Error(`Apify HTTP ${r.status}: ${body.slice(0, 200)}`);
+    await new Promise((ok) => setTimeout(ok, 20000));
+  }
   const data = await r.json();
   const by = new Map(accounts.map((a) => [a.h, a]));
   const items = (Array.isArray(data) ? data : []).filter((t) => t.url && t.text && !t.isRetweet && !t.isReply).map((t) => {

@@ -14,7 +14,8 @@ const BUDGET_MS = 25 * 60e3;
 const CLASS_MS = 14 * 60e3; // la classificazione si ferma qui: il resto del tempo va al Raoul Index
 // Versione della classificazione: le notizie elaborate con una versione precedente vengono rielaborate.
 const AI_V = 3; // 3: riassunto dal testo completo dell'articolo
-const RECENT_DAYS = 7; // la rielaborazione v3 tocca solo gli ultimi giorni
+const RECENT_DAYS = 0; // nessuna rielaborazione delle notizie passate (costo in token)
+const FULL_TEXT = false; // lettura dell'articolo sospesa: Raoul deciderà su quali notizie farla
 export const CATEGORIES = ['Modelli', 'Governo e Sicurezza', 'Business', 'Nuove capabilities', 'Claude', 'GPT', 'Cina'];
 const SENTIMENTS = ['Fattuale', 'Hype', 'Critico', 'Allarmistico'];
 const here = (p) => new URL(p, import.meta.url);
@@ -238,6 +239,24 @@ async function select(data, status) {
 async function main() {
   const t0 = Date.now();
   const data = JSON.parse(await readFile(FILE, 'utf8'));
+  // Notizie eliminate da Raoul (Firestore newsHidden, lettura pubblica): escono dall'archivio e dalla selezione.
+  try {
+    const hidden = new Set();
+    let tok = '';
+    for (let i = 0; i < 10; i++) {
+      const r = await fetch(`https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(default)/documents/newsHidden?pageSize=300&mask.fieldPaths=at&key=${WEB_KEY}${tok ? `&pageToken=${tok}` : ''}`);
+      if (!r.ok) break;
+      const d = await r.json();
+      for (const doc of d.documents ?? []) hidden.add(doc.name.split('/').pop());
+      if (!d.nextPageToken) break;
+      tok = d.nextPageToken;
+    }
+    if (hidden.size) {
+      data.items = data.items.filter((n) => !hidden.has(n.id));
+      data.picks = Object.fromEntries(Object.entries(data.picks ?? {}).map(([k, l]) => [k, l.filter((id) => !hidden.has(id))]));
+      console.log(`Notizie eliminate da Raoul: ${hidden.size}`);
+    }
+  } catch (e) { console.log(`newsHidden non leggibile: ${e.message}`); }
   const status = { at: new Date().toISOString(), done: 0, pending: 0, error: '' };
   // Massimo 50 notizie al giorno in Dashboard: l'LLM elabora solo le 50 candidate migliori di ogni giorno (pre-punteggio senza LLM).
   const { body: ixBody } = await catalogBody('index', 'news-agente-raoul-index');
@@ -274,7 +293,7 @@ async function main() {
       for (let k = 0; k < todo.length; k += BATCH) {
         if (Date.now() - t0 > CLASS_MS) { status.error = 'tempo massimo del giro raggiunto, riprende al prossimo'; break; }
         const batch = todo.slice(k, k + BATCH);
-        const texts = await Promise.all(batch.map((n) => articleText(n.url)));
+        const texts = FULL_TEXT ? await Promise.all(batch.map((n) => articleText(n.url))) : batch.map(() => '');
         const input = batch.map((n, j) => ({ id: n.id, title: n.title, excerpt: n.excerpt.slice(0, 600), text: texts[j], source: n.source, lang: n.lang ?? '' }));
         const prompt = tpl.replace('{{regole_traduzione}}', rules).replace('{{notizie}}', JSON.stringify(input, null, 1));
         try {
@@ -284,7 +303,7 @@ async function main() {
           arr.forEach((x, j) => {
             const it = batch.find((b) => b.id === x?.id) ?? batch[j];
             const v = it && clean(x ?? {}, model);
-            if (v?.titleIt) { const j2 = batch.indexOf(it); if (!texts[j2]) v.noText = true; it.ai = v; status.done++; }
+            if (v?.titleIt) { const j2 = batch.indexOf(it); if (FULL_TEXT && !texts[j2]) v.noText = true; it.ai = v; status.done++; }
           });
           console.log(`Lotto ${k / BATCH + 1}: ${status.done} elaborate`);
         } catch (e) {

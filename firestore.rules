@@ -101,6 +101,12 @@ service cloud.firestore {
         && (!('index' in request.resource.data) || request.resource.data.index in ['alto', 'giusto', 'basso']);
     }
 
+    // Notizie eliminate dall'admin: le nasconde l'app e le toglie il job (lettura pubblica, senza contenuti).
+    match /newsHidden/{id} {
+      allow read: if true;
+      allow write: if isOwner();
+    }
+
     match /newsOpinions/{id} {
       allow read: if isOwner();
       allow write: if isOwner() && request.resource.data.text is string

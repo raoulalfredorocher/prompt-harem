@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { PromptTemplate } from '../../../shared/core';
 import { cachedNews, loadNews, type NewsFile, type NewsItem } from '../newsStore';
-import { AI_V, NEWS_CATEGORIES, OPINION_MIN, indexColor, loadFeedback, loadOpinion, raoulIndex, saveFeedback, type NewsFeedback, saveOpinion, writeMessage, type NewsAi } from '../newsAi';
+import { AI_V, NEWS_CATEGORIES, OPINION_MIN, indexColor, hideNews, loadFeedback, loadHidden, loadOpinion, raoulIndex, saveFeedback, type NewsFeedback, saveOpinion, writeMessage, type NewsAi } from '../newsAi';
 import { Modal } from './Modal';
 
 const RANGES = [{ k: '1', l: 'Ultime 24 ore', d: 1 }, { k: '3', l: 'Ultimi 3 giorni', d: 3 }, { k: '7', l: 'Ultimi 7 giorni', d: 7 }, { k: '30', l: 'Ultimi 30 giorni', d: 30 }];
@@ -44,7 +44,9 @@ export function NewsDashboard({ items: catalog, isAdmin, live, notify, openId, o
   useEffect(() => { loadNews().then((d) => setData(d)).catch((e) => { setErr(String(e?.message || e)); setData((x) => x ?? null); }); }, []);
   useEffect(() => setPage(1), [q, cats, src, range, minIdx, entity]);
 
-  const items = useMemo(() => data?.items ?? [], [data]);
+  const [removed, setRemoved] = useState<Set<string>>(new Set());
+  useEffect(() => { if (live) loadHidden().then(setRemoved).catch(() => undefined); }, [live]);
+  const items = useMemo(() => (data?.items ?? []).filter((n) => !removed.has(n.id)), [data, removed]);
   useEffect(() => { if (openId) { const x = items.find((n) => n.id === openId); if (x) setOpen(x); } }, [openId, items]);
   const ai = useMemo(() => new Map(items.filter((n) => n.ai?.titleIt && (n.ai.v ?? 0) >= AI_V && n.inDash !== false).map((n) => [n.id, n.ai as NewsAi])), [items]);
   const idx = useMemo(() => new Map(items.map((n) => [n.id, raoulIndex(n, ai.get(n.id))])), [items, ai]);
@@ -110,6 +112,7 @@ export function NewsDashboard({ items: catalog, isAdmin, live, notify, openId, o
               <footer className="card-foot">
                 <strong className="news-source">{x.source}</strong>
                 <span className="spacer" />
+                {isAdmin && <button className="btn btn-ghost" title="Elimina la notizia (i feedback restano)" onClick={async () => { if (!window.confirm('Eliminare questa notizia? I feedback già dati restano salvati.')) return; try { await hideNews(x.id); setRemoved(new Set([...removed, x.id])); notify('Notizia eliminata'); } catch { notify('Eliminazione non riuscita'); } }}>Elimina</button>}
                 {isAdmin && <button className="btn btn-ghost" onClick={() => { setOpen(x); setTimeout(() => document.getElementById('news-feedback')?.scrollIntoView({ behavior: 'smooth' }), 50); }}>Feedback</button>}
                 <button className="btn btn-ghost" onClick={() => setOpen(x)}>Dettaglio</button>
                 <a className="btn btn-primary" href={x.url} target="_blank" rel="noopener noreferrer">Leggi →</a>
@@ -291,7 +294,9 @@ export function TopNews({ items: catalog, isAdmin, live, notify, onCreateContent
   const [data, setData] = useState<NewsFile | null | undefined>(() => cachedNews() ?? undefined);
   const [open, setOpen] = useState<NewsItem | null>(null);
   useEffect(() => { loadNews().then(setData).catch(() => setData((x) => x ?? null)); }, []);
-  const items = useMemo(() => data?.items ?? [], [data]);
+  const [removed, setRemoved] = useState<Set<string>>(new Set());
+  useEffect(() => { if (live) loadHidden().then(setRemoved).catch(() => undefined); }, [live]);
+  const items = useMemo(() => (data?.items ?? []).filter((n) => !removed.has(n.id)), [data, removed]);
   useEffect(() => { if (openId) { const x = items.find((n) => n.id === openId); if (x) setOpen(x); } }, [openId, items]);
   const ai = useMemo(() => new Map(items.filter((n) => n.ai?.titleIt && (n.ai.v ?? 0) >= AI_V && n.inDash !== false).map((n) => [n.id, n.ai as NewsAi])), [items]);
   const byId = useMemo(() => new Map(items.map((n) => [n.id, n])), [items]);

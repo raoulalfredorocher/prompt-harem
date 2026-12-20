@@ -1,4 +1,4 @@
-import { collection, doc, getDoc, onSnapshot, setDoc, writeBatch, type Unsubscribe } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, onSnapshot, setDoc, writeBatch, type Unsubscribe } from 'firebase/firestore';
 import { db } from './firebase';
 import { normalizeTemplate, renderPrompt, type PromptTemplate } from '../../shared/core';
 import CATALOG from '../../seed/news-catalog.json';
@@ -129,6 +129,13 @@ export async function loadOpinion(id: string): Promise<{ text: string; updatedAt
   const s = await getDoc(doc(db, 'newsOpinions', id));
   return s.exists() ? (s.data() as { text: string; updatedAt: number }) : null;
 }
+/* ---------- Notizie eliminate (newsHidden/{id}): non toccano i feedback ---------- */
+export async function loadHidden(): Promise<Set<string>> {
+  const s = await getDocs(collection(db, 'newsHidden'));
+  return new Set(s.docs.map((d) => d.id));
+}
+export const hideNews = (id: string) => setDoc(doc(db, 'newsHidden', id), { at: Date.now() });
+
 /* ---------- Feedback di Raoul (newsFeedback/{id}): base per ricalibrare Raoul Index e selezione ---------- */
 export interface NewsFeedback { news?: 'ok' | 'ko'; index?: 'alto' | 'giusto' | 'basso' }
 export async function loadFeedback(id: string): Promise<NewsFeedback> {

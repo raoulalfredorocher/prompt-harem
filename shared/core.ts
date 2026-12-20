@@ -36,6 +36,8 @@ export interface PromptTemplate {
   /** Embedding quantizzato int8, codificato base64 (vedi encodeEmbedding). */
   embedding?: string;
   embeddingModel?: string;
+  /** Impronta del testo indicizzato: se cambia, l'indice va ricalcolato. */
+  embeddingKey?: string;
 }
 
 export const FRAMEWORKS = ['RTF', 'RISEN', 'CO-STAR', 'CRISPE', 'RACE', 'CARE', 'TAG', 'APE', 'ReAct', 'CoT', 'Few-shot', 'Altro'] as const;
@@ -321,6 +323,18 @@ export function normalizeTemplate(id: string, d: Record<string, unknown>): Promp
     createdAt: num('createdAt', Date.now()),
     updatedAt: num('updatedAt', Date.now()),
     embedding: str('embedding') || undefined,
-    embeddingModel: str('embeddingModel') || undefined
+    embeddingModel: str('embeddingModel') || undefined,
+    embeddingKey: str('embeddingKey') || undefined
   };
 }
+
+/** Impronta breve (FNV-1a) del testo usato per l'indice semantico. */
+export function embeddingKeyOf(p: Pick<PromptTemplate, 'title' | 'description' | 'body' | 'tags' | 'category' | 'type' | 'framework'>): string {
+  const t = embeddingText(p as PromptTemplate);
+  let h = 0x811c9dc5;
+  for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+  return `${EMBEDDING_MODEL}:${(h >>> 0).toString(36)}`;
+}
+
+/** Vero se l'elemento non ha indice o il testo è cambiato dall'ultima indicizzazione. */
+export const needsEmbedding = (p: PromptTemplate) => !p.embedding || p.embeddingModel !== EMBEDDING_MODEL || p.embeddingKey !== embeddingKeyOf(p);

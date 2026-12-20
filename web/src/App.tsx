@@ -8,7 +8,7 @@ import { subscribePrompts, savePrompt, deletePrompt, toggleFavorite, bumpUsage, 
 import { embedDocument, embedQuery, semanticEnabled } from './api';
 import {
   FRAMEWORKS, TYPES, applyFilters, rankByQuery, sortItems, decodeEmbedding, embeddingText, normalizeTemplate,
-  EMBEDDING_MODEL, bumpVersion, type Filters, type PromptTemplate, type SortKey
+  EMBEDDING_MODEL, embeddingKeyOf, needsEmbedding, bumpVersion, type Filters, type PromptTemplate, type SortKey
 } from '../../shared/core';
 import { Logo } from './components/Logo';
 import { PromptCard } from './components/PromptCard';
@@ -264,7 +264,33 @@ export default function App() {
     return sortItems(filtered, sort === 'relevance' ? 'recent' : sort);
   }, [items, filters, query, queryVec, decoded, sort]);
 
-  const missingEmbeddings = items.filter((p) => !p.embedding || p.embeddingModel !== EMBEDDING_MODEL).length;
+  // Indicizzazione automatica (solo admin, che possiede la chiave Gemini): ogni elemento nuovo,
+  // importato, creato dalla sezione notizie o modificato viene indicizzato da solo, senza pulsanti.
+  const indexing = useRef(false);
+  const failedAt = useRef(0);
+  useEffect(() => {
+    if (!isAdmin || demo || !loaded || indexing.current) return;
+    if (Date.now() - failedAt.current < 5 * 60_000) return;
+    const todo = items.filter(needsEmbedding);
+    if (!todo.length) return;
+    indexing.current = true;
+    let started = false;
+    const t = setTimeout(async () => {
+      started = true;
+      for (const p of todo) {
+        try {
+          const embedding = await embedDocument(embeddingText(p));
+          await savePrompt({ ...p, embedding, embeddingModel: EMBEDDING_MODEL, embeddingKey: embeddingKeyOf(p) });
+        } catch {
+          failedAt.current = Date.now(); // limite Gemini o rete: si riprova tra 5 minuti
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 700)); // limiti al minuto del piano gratuito Gemini
+      }
+      indexing.current = false;
+    }, 2000);
+    return () => { if (!started) { clearTimeout(t); indexing.current = false; } };
+  }, [items, isAdmin, demo, loaded]);
   const activeFilterCount = [filters.category, filters.framework, filters.status, filters.favoritesOnly].filter(Boolean).length + (filters.tags?.length ?? 0);
 
   const copy = async (text: string, p?: PromptTemplate) => {
@@ -276,7 +302,7 @@ export default function App() {
   const withEmbedding = async (next: PromptTemplate) => {
     if (!semanticEnabled) return next;
     try {
-      return { ...next, embedding: await embedDocument(embeddingText(next)), embeddingModel: EMBEDDING_MODEL };
+      return { ...next, embedding: await embedDocument(embeddingText(next)), embeddingModel: EMBEDDING_MODEL, embeddingKey: embeddingKeyOf(next) };
     } catch {
       return next;
     }
@@ -314,23 +340,6 @@ export default function App() {
     await savePrompt(next);
     setEditing(null);
     notify(editing?.isNew ? 'Template creato' : 'Template aggiornato');
-  };
-
-  const reindex = async () => {
-    setMenuOpen(false);
-    const todo = items.filter((p) => !p.embedding || p.embeddingModel !== EMBEDDING_MODEL);
-    let done = 0;
-    for (const p of todo) {
-      try {
-        const embedding = await embedDocument(embeddingText(p));
-        await savePrompt({ ...p, embedding, embeddingModel: EMBEDDING_MODEL });
-        done++;
-      } catch {
-        break;
-      }
-      await new Promise((r) => setTimeout(r, 700)); // rispetta i limiti al minuto del piano gratuito Gemini
-    }
-    notify(`Indicizzati ${done} di ${todo.length} template`);
   };
 
   const exportJson = () => {
@@ -472,9 +481,6 @@ export default function App() {
               <div className="menu" role="menu">
                 <span className="menu-user">{user.email}</span>
                 {isAdmin && <button role="menuitem" onClick={() => { setMenuOpen(false); setAdminOpen(true); }}>Admin</button>}
-                {isAdmin && semanticEnabled && missingEmbeddings > 0 && (
-                  <button role="menuitem" onClick={reindex}>Indicizza {missingEmbeddings} template per la ricerca</button>
-                )}
                 {isAdmin && <button role="menuitem" onClick={() => { setMenuOpen(false); setConnectorOpen(true); }}>Connettore Claude</button>}
                 <button role="menuitem" onClick={exportJson}>Esporta backup JSON</button>
                 {canEdit && <button role="menuitem" onClick={() => { setMenuOpen(false); fileRef.current?.click(); }}>Importa da JSON</button>}

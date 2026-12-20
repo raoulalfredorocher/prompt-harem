@@ -11,7 +11,7 @@ function randomId(): string {
 }
 
 function strip(p: PromptTemplate): Record<string, unknown> {
-  const { id: _id, embedding: _e, embeddingModel: _m, ...rest } = p;
+  const { id: _id, embedding: _e, embeddingModel: _m, embeddingKey: _k, ...rest } = p;
   const out = rest as Record<string, unknown>;
   for (const k of Object.keys(out)) if (out[k] === undefined) delete out[k];
   return out;

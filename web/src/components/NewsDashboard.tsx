@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { PromptTemplate } from '../../../shared/core';
 import { cachedNews, loadNews, type NewsFile, type NewsItem } from '../newsStore';
-import { AI_V, NEWS_CATEGORIES, OPINION_MIN, indexColor, loadOpinion, raoulIndex, saveOpinion, writeMessage, type NewsAi } from '../newsAi';
+import { AI_V, NEWS_CATEGORIES, OPINION_MIN, indexColor, loadFeedback, loadOpinion, raoulIndex, saveFeedback, type NewsFeedback, saveOpinion, writeMessage, type NewsAi } from '../newsAi';
 import { Modal } from './Modal';
 
 const RANGES = [{ k: '1', l: 'Ultime 24 ore', d: 1 }, { k: '3', l: 'Ultimi 3 giorni', d: 3 }, { k: '7', l: 'Ultimi 7 giorni', d: 7 }, { k: '30', l: 'Ultimi 30 giorni', d: 30 }];
@@ -66,6 +66,7 @@ export function NewsDashboard({ items: catalog, isAdmin, live, notify, openId, o
     }).sort((a, b) => sort === 'old' ? a.date.localeCompare(b.date)
       : sort === 'az' ? (ai.get(a.id)?.titleIt ?? a.title).localeCompare(ai.get(b.id)?.titleIt ?? b.title, 'it')
       : sort === 'index' ? (idx.get(b.id) ?? 0) - (idx.get(a.id) ?? 0)
+      : sort === 'indexAsc' ? (idx.get(a.id) ?? 0) - (idx.get(b.id) ?? 0)
       : b.date.localeCompare(a.date));
   }, [items, ai, idx, q, cats, src, range, minIdx, entity, sort]);
 
@@ -77,7 +78,7 @@ export function NewsDashboard({ items: catalog, isAdmin, live, notify, openId, o
       <input className="news-search" type="search" placeholder="Cerca nelle notizie" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Cerca nelle notizie" />
       <select value={range} onChange={(e) => setRange(e.target.value)} aria-label="Periodo">{RANGES.map((r) => <option key={r.k} value={r.k}>{r.l}</option>)}</select>
       <select value={minIdx} onChange={(e) => setMinIdx(e.target.value)} aria-label="Raoul Index">{INDEX.map((r) => <option key={r.k} value={r.k}>{r.l}</option>)}</select>
-      <select value={sort} onChange={(e) => setSort(e.target.value)} aria-label="Ordina"><option value="new">Più recenti</option><option value="old">Meno recenti</option><option value="az">Titolo A-Z</option><option value="index">Raoul Index</option></select>
+      <select value={sort} onChange={(e) => setSort(e.target.value)} aria-label="Ordina"><option value="new">Più recenti</option><option value="old">Meno recenti</option><option value="az">Titolo A-Z</option><option value="index">Raoul Index decrescente</option><option value="indexAsc">Raoul Index crescente</option></select>
       {isAdmin && <span className="news-status" title={`Aggiornato ${fmt(data.updatedAt)} · ${data.sources} fonti attive · ${hidden} notizie in attesa di traduzione${enr?.error ? ` · ${enr.error}` : ''} · prossimo giro alle ${nextRun()}`} aria-label="Stato della raccolta">ⓘ</span>}
       <select value={src} onChange={(e) => setSrc(e.target.value)} aria-label="Fonte"><option value="">Tutte le fonti</option>{srcs.map((c) => <option key={c}>{c}</option>)}</select>
       {entity && <button className="tag tag-on" onClick={() => setEntity('')}>{entity} ✕</button>}
@@ -109,6 +110,7 @@ export function NewsDashboard({ items: catalog, isAdmin, live, notify, openId, o
               <footer className="card-foot">
                 <strong className="news-source">{x.source}</strong>
                 <span className="spacer" />
+                {isAdmin && <button className="btn btn-ghost" onClick={() => { setOpen(x); setTimeout(() => document.getElementById('news-feedback')?.scrollIntoView({ behavior: 'smooth' }), 50); }}>Feedback</button>}
                 <button className="btn btn-ghost" onClick={() => setOpen(x)}>Dettaglio</button>
                 <a className="btn btn-primary" href={x.url} target="_blank" rel="noopener noreferrer">Leggi →</a>
               </footer>
@@ -124,6 +126,23 @@ export function NewsDashboard({ items: catalog, isAdmin, live, notify, openId, o
       onClose={() => setOpen(null)} onOpen={setOpen} onEntity={(e) => { setEntity(e); setRange('30'); setOpen(null); }} onCreate={() => undefined}
       extra={onGoTop && Object.values(data.picks ?? {}).some((l) => l.includes(open.id)) ? <button className="btn btn-ghost" onClick={() => onGoTop(open.id)}>Vedi in Raoul News AI 24 →</button> : null} />}
   </>;
+}
+
+function Feedback({ n, ai, index, live, notify }: { n: NewsItem; ai?: NewsAi; index: number; live: boolean; notify: (m: string) => void }) {
+  const [fb, setFb] = useState<NewsFeedback>({});
+  useEffect(() => { setFb({}); if (live) loadFeedback(n.id).then(setFb).catch(() => undefined); }, [n.id, live]);
+  const set = async (k: keyof NewsFeedback, v: string) => {
+    const next = { ...fb, [k]: fb[k] === v ? undefined : v } as NewsFeedback;
+    const clean = Object.fromEntries(Object.entries(next).filter(([, x]) => x)) as NewsFeedback;
+    setFb(clean);
+    try { await saveFeedback(n, ai, index, clean); notify('Feedback salvato'); } catch { notify('Feedback non salvato'); }
+  };
+  const B = (k: keyof NewsFeedback, v: string, l: string) => <button className={`tag ${fb[k] === v ? 'tag-on' : ''}`} aria-pressed={fb[k] === v} onClick={() => set(k, v)}>{l}</button>;
+  return <section className="detail-area feedback" id="news-feedback">
+    <h3 className="detail-area-title">Feedback</h3>
+    <div className="feedback-row"><span className="meta">La notizia</span>{B('news', 'ok', '👍 Va bene')}{B('news', 'ko', '👎 Non mi serve')}</div>
+    <div className="feedback-row"><span className="meta">Raoul Index {index}</span>{B('index', 'alto', 'Troppo alto')}{B('index', 'giusto', 'Giusto')}{B('index', 'basso', 'Troppo basso')}</div>
+  </section>;
 }
 
 function related(n: NewsItem, all: NewsItem[], ai: Map<string, NewsAi>): NewsItem[] {
@@ -187,6 +206,8 @@ function Detail({ n, ai, all, aiMap, index, catalog, isAdmin, live, notify, pend
         </dl>
         {(extra || !actions) && <div className="modal-actions"><span className="spacer" />{extra}{!actions && <a className="btn btn-primary" href={n.url} target="_blank" rel="noopener noreferrer">Leggi la fonte →</a>}</div>}
       </section>
+
+      {!actions && isAdmin && <Feedback n={n} ai={ai} index={index} live={live} notify={notify} />}
 
       <section className="detail-area">
         <h3 className="detail-area-title">2 · Intelligenza</h3>

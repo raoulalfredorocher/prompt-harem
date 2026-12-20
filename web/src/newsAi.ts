@@ -129,6 +129,19 @@ export async function loadOpinion(id: string): Promise<{ text: string; updatedAt
   const s = await getDoc(doc(db, 'newsOpinions', id));
   return s.exists() ? (s.data() as { text: string; updatedAt: number }) : null;
 }
+/* ---------- Feedback di Raoul (newsFeedback/{id}): base per ricalibrare Raoul Index e selezione ---------- */
+export interface NewsFeedback { news?: 'ok' | 'ko'; index?: 'alto' | 'giusto' | 'basso' }
+export async function loadFeedback(id: string): Promise<NewsFeedback> {
+  const s = await getDoc(doc(db, 'newsFeedback', id));
+  return s.exists() ? (s.data() as NewsFeedback) : {};
+}
+export function saveFeedback(n: NewsItem, ai: NewsAi | undefined, indexValue: number, fb: NewsFeedback) {
+  // Istantanea della notizia: il feedback resta leggibile anche quando la notizia esce dallo storico di 30 giorni.
+  return setDoc(doc(db, 'newsFeedback', n.id), {
+    ...fb, indexValue, title: ai?.titleIt || n.title, url: n.url, source: n.source, sourceCategory: n.category, date: n.date,
+    categories: ai?.categories ?? [], event: (n as NewsItem & { event?: string }).event ?? '', ix: (n as NewsItem & { ix?: unknown }).ix ?? null, updatedAt: Date.now()
+  });
+}
 export const saveOpinion = (id: string, text: string) => setDoc(doc(db, 'newsOpinions', id), { text, updatedAt: Date.now() });
 
 /* ---------- Raoul Index (formula provvisoria: i criteri definitivi si decideranno con Raoul) ---------- */

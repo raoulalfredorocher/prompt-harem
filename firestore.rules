@@ -93,6 +93,14 @@ service cloud.firestore {
     }
 
     // La tua opinione sulla notizia (solo Raoul la scrive; minimo 150 caratteri).
+    // Feedback di Raoul sulle notizie e sul Raoul Index: servirà a ricalibrare algoritmo e selezione.
+    match /newsFeedback/{id} {
+      allow read: if isOwner();
+      allow write: if isOwner()
+        && (!('news' in request.resource.data) || request.resource.data.news in ['ok', 'ko'])
+        && (!('index' in request.resource.data) || request.resource.data.index in ['alto', 'giusto', 'basso']);
+    }
+
     match /newsOpinions/{id} {
       allow read: if isOwner();
       allow write: if isOwner() && request.resource.data.text is string

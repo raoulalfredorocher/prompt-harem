@@ -425,3 +425,6 @@ textarea.mono { font: 0.9rem/1.6 var(--font-mono); }
 .cal-sel:hover { background: var(--primary); }
 .cal-has::after { content: ''; position: absolute; bottom: 2px; left: 50%; transform: translateX(-50%); width: 4px; height: 4px; border-radius: 50%; background: var(--primary); }
 .cal-sel.cal-has::after { background: #fff; }
+/* Feedback sulle notizie */
+.feedback-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 6px 0; }
+.feedback-row .meta { min-width: 120px; }

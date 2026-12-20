@@ -194,6 +194,7 @@ function Detail({ n, ai, all, aiMap, index, catalog, isAdmin, live, notify, pend
         </div>
         {ai?.titleIt && ai.titleIt !== n.title && <p className="meta">Titolo originale: {n.title}</p>}
         <p>{ai?.summary || n.excerpt || 'Riassunto non disponibile.'}</p>
+        {ai?.noText && <p className="meta">Articolo non leggibile (paywall o blocco): riassunto basato su titolo ed estratto.</p>}
         <dl className="detail-meta">
           <div><dt>Categorie</dt><dd>{catsOf(n).map((c) => <span key={c} className="badge badge-type">{c}</span>)}{!ai && <span className="meta">(per parole chiave)</span>}</dd></div>
           <div><dt>Copertura</dt><dd>{(n.coverage ?? 1) > 1 ? `Ripresa da ${n.coverage} fonti nelle ultime 24 ore` : 'Solo questa fonte nelle ultime 24 ore'}</dd></div>

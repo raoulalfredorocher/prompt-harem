@@ -13,7 +13,8 @@ const GAP_MS = 6500;
 const BUDGET_MS = 25 * 60e3;
 const CLASS_MS = 14 * 60e3; // la classificazione si ferma qui: il resto del tempo va al Raoul Index
 // Versione della classificazione: le notizie elaborate con una versione precedente vengono rielaborate.
-const AI_V = 2;
+const AI_V = 3; // 3: riassunto dal testo completo dell'articolo
+const RECENT_DAYS = 7; // la rielaborazione v3 tocca solo gli ultimi giorni
 export const CATEGORIES = ['Modelli', 'Governo e Sicurezza', 'Business', 'Nuove capabilities', 'Claude', 'GPT', 'Cina'];
 const SENTIMENTS = ['Fattuale', 'Hype', 'Critico', 'Allarmistico'];
 const here = (p) => new URL(p, import.meta.url);
@@ -57,6 +58,20 @@ let MODELS = [];
 let mi = 0;
 
 class Quota extends Error {}
+/** Testo dell'articolo (paragrafi della pagina, max 4.000 caratteri); stringa vuota se non accessibile (paywall, blocchi, timeout). */
+async function articleText(url) {
+  try {
+    if (/news\.ycombinator\.com|x\.com\/|twitter\.com|t\.me\//.test(url)) return '';
+    const r = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0 (compatible; PromptHaremNews/1.0)', Accept: 'text/html' }, redirect: 'follow', signal: AbortSignal.timeout(15000) });
+    if (!r.ok || !/html/i.test(r.headers.get('content-type') ?? '')) return '';
+    let h = (await r.text()).replace(/<(script|style|noscript|svg|nav|header|footer|aside|form)[\s\S]*?<\/\1>/gi, ' ');
+    const art = h.match(/<article[\s\S]*?<\/article>/i)?.[0] ?? h.match(/<main[\s\S]*?<\/main>/i)?.[0] ?? h;
+    const ent = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", nbsp: ' ', rsquo: "'", lsquo: "'", ldquo: '"', rdquo: '"', mdash: '-', ndash: '-', hellip: '...' };
+    const ps = [...art.matchAll(/<(p|li|h2|h3)[^>]*>([\s\S]*?)<\/\1>/gi)].map((m) => m[2].replace(/<[^>]+>/g, ' ').replace(/&(#?\w+);/g, (x, e) => ent[e] ?? (e.startsWith('#') ? String.fromCharCode(Number(e.slice(1)) || 32) : x)).replace(/\s+/g, ' ').trim()).filter((t) => t.length > 40);
+    const text = ps.join('\n').slice(0, 4000);
+    return text.length >= 300 ? text : '';
+  } catch { return ''; }
+}
 /* Riserva finale: Workers AI di Cloudflare (piano gratuito, 10.000 neuroni al giorno), solo se tutti i modelli Gemini falliscono. */
 const CF = process.env.CLOUDFLARE_API_TOKEN;
 const CF_MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
@@ -111,7 +126,7 @@ async function geminiGenerate(_model, prompt) {
 function clean(x, model) {
   const str = (v) => (typeof v === 'string' ? v.trim() : '');
   return {
-    titleIt: str(x.titleIt).slice(0, 300), summary: str(x.summary).slice(0, 1200),
+    titleIt: str(x.titleIt).slice(0, 300), summary: str(x.summary).slice(0, 1800),
     categories: (Array.isArray(x.categories) ? x.categories : []).map(str).filter((c) => CATEGORIES.includes(c)).slice(0, 2),
     sentiment: SENTIMENTS.includes(str(x.sentiment)) ? str(x.sentiment) : 'Fattuale',
     tldr: (Array.isArray(x.tldr) ? x.tldr : []).map(str).filter(Boolean).slice(0, 3),
@@ -158,7 +173,7 @@ async function scoreIndex(data, model, status, t0) {
   const { body, from } = await catalogBody('index', 'news-agente-raoul-index');
   const w = block(body, 'weights');
   status.indexPrompt = from;
-  const todo = data.items.filter((i) => i.inDash && i.ai?.v === AI_V && i.ix?.v !== IX_V);
+  const todo = data.items.filter((i) => i.inDash && (i.ai?.v ?? 0) >= 2 && i.ix?.v !== IX_V);
   console.log(`Raoul Index: ${todo.length} da valutare (prompt: ${from})`);
   const tpl = body.replace(/<weights>[\s\S]*?<\/weights>/, '').replace(/<scoring>[\s\S]*?<\/scoring>/, '').replace(/<schedule>[\s\S]*?<\/schedule>/, '');
   for (let k = 0; k < todo.length && model; k += 20) {
@@ -177,7 +192,7 @@ async function scoreIndex(data, model, status, t0) {
   // Eventi: stesso nome di evento (normalizzato, senza nomi dei vendor) entro eventHours ore.
   const ev = (n) => { let k = (n.ix?.event || '').toLowerCase(); for (const v of w.vendors ?? []) k = k.replaceAll(String(v).toLowerCase(), ''); return k.replace(/[^a-z0-9.]+/g, ' ').trim(); };
   const H = (w.eventHours ?? 72) * 3600e3;
-  const scored = data.items.filter((n) => n.inDash && n.ai?.v === AI_V && n.ix);
+  const scored = data.items.filter((n) => n.inDash && (n.ai?.v ?? 0) >= 2 && n.ix);
   // Lancio = giudizio dell'LLM e laboratorio primario presente nella fonte o tra le aziende della notizia.
   const labs = (w.primaryLabs ?? []).map((l) => String(l).toLowerCase());
   const isLaunch = (x) => x.ix.launch && (x.ai?.categories ?? []).some((c) => c === 'Modelli' || c === 'Nuove capabilities') && labs.some((l) => [x.source, ...(x.ai?.entities ?? []).filter((e) => /azienda/i.test(e.type)).map((e) => e.name)].join(' ').toLowerCase().includes(l));
@@ -232,11 +247,12 @@ async function main() {
   for (const n of data.items) (byDay[romeDay(n.date)] ??= []).push(n);
   const slot = new Set();
   for (const list of Object.values(byDay)) {
-    const pre = (n) => (n.ai?.v === AI_V && typeof n.index === 'number' ? 1000 + n.index : computeIndex(n, W, true));
+    const pre = (n) => ((n.ai?.v ?? 0) >= 2 && typeof n.index === 'number' ? 1000 + n.index : computeIndex(n, W, true));
     list.sort((a, b) => pre(b) - pre(a)).slice(0, PER_DAY).forEach((n) => slot.add(n.id));
   }
   for (const n of data.items) n.inDash = slot.has(n.id);
-  const todo = data.items.filter((i) => i.inDash && i.ai?.v !== AI_V);
+  const recent = Date.now() - RECENT_DAYS * 864e5;
+  const todo = data.items.filter((i) => i.inDash && (!i.ai || (i.ai.v ?? 0) < 2 || ((i.ai.v ?? 0) < AI_V && Date.parse(i.date) >= recent)));
   let model = '';
   if (!KEY) {
     status.error = 'Chiave Gemini assente: aggiungi il secret GEMINI_API_KEY';
@@ -248,7 +264,7 @@ async function main() {
     try {
       const f = await pub();
       // La copia del catalogo vale solo se aggiornata alla classificazione v2 (l'app la ripubblica all'apertura).
-      if (f.capability?.stringValue && !f.capability.stringValue.includes('Modelli: nuove release di modelli')) { tpl = f.capability.stringValue; status.prompt = 'catalogo'; } else status.prompt = 'copia nel repo';
+      if (f.capability?.stringValue && f.capability.stringValue.includes('campo text')) { tpl = f.capability.stringValue; status.prompt = 'catalogo'; } else status.prompt = 'copia nel repo';
       if (f.translationRules?.stringValue) rules = f.translationRules.stringValue;
     } catch { status.prompt = 'copia nel repo'; }
     console.log(`Prompt di arricchimento: ${status.prompt}`);
@@ -258,7 +274,8 @@ async function main() {
       for (let k = 0; k < todo.length; k += BATCH) {
         if (Date.now() - t0 > CLASS_MS) { status.error = 'tempo massimo del giro raggiunto, riprende al prossimo'; break; }
         const batch = todo.slice(k, k + BATCH);
-        const input = batch.map((n) => ({ id: n.id, title: n.title, excerpt: n.excerpt.slice(0, 600), source: n.source, lang: n.lang ?? '' }));
+        const texts = await Promise.all(batch.map((n) => articleText(n.url)));
+        const input = batch.map((n, j) => ({ id: n.id, title: n.title, excerpt: n.excerpt.slice(0, 600), text: texts[j], source: n.source, lang: n.lang ?? '' }));
         const prompt = tpl.replace('{{regole_traduzione}}', rules).replace('{{notizie}}', JSON.stringify(input, null, 1));
         try {
           const raw = await generate(model, prompt);
@@ -267,7 +284,7 @@ async function main() {
           arr.forEach((x, j) => {
             const it = batch.find((b) => b.id === x?.id) ?? batch[j];
             const v = it && clean(x ?? {}, model);
-            if (v?.titleIt) { it.ai = v; status.done++; }
+            if (v?.titleIt) { const j2 = batch.indexOf(it); if (!texts[j2]) v.noText = true; it.ai = v; status.done++; }
           });
           console.log(`Lotto ${k / BATCH + 1}: ${status.done} elaborate`);
         } catch (e) {
@@ -282,7 +299,7 @@ async function main() {
   try { if (KEY && !model) model = await pickModel(); } catch { /* senza modello si ricalcola solo la parte deterministica */ }
   try { await scoreIndex(data, model, status, t0); } catch (e) { console.log(`Raoul Index non calcolato: ${e.message}`); }
   try { await select(data, status); } catch (e) { console.log(`Selezione non riuscita: ${e.message}`); }
-  status.pending = data.items.filter((i) => i.inDash && i.ai?.v !== AI_V).length;
+  status.pending = data.items.filter((i) => i.inDash && (i.ai?.v ?? 0) < 2).length;
   if (!status.pending) status.error = '';
   data.enrichment = status;
   await writeFile(FILE, JSON.stringify(data));

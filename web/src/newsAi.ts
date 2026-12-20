@@ -9,7 +9,7 @@ export const SENTIMENTS = ['Fattuale', 'Hype', 'Critico', 'Allarmistico'] as con
 
 export interface NewsAi {
   titleIt: string; summary: string; categories: string[]; sentiment: string; tldr: string[];
-  entities: { name: string; type: string }[]; model?: string; at?: number; v?: number;
+  entities: { name: string; type: string }[]; model?: string; at?: number; v?: number; noText?: boolean;
 }
 /** Versione della classificazione prodotta dal job (news/enrich.mjs): sotto questa la notizia non si mostra. */
 export const AI_V = 2;

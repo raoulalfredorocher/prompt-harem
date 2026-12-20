@@ -100,8 +100,10 @@ async function collectApify(now, xs) {
     const body = await r.text();
     const runId = body.match(/run ID: (\w+)/)?.[1];
     if (runId) {
-      const log = await fetch(`${api}/logs/${runId}`, { headers: { Authorization: `Bearer ${token}` } }).then((x) => x.text()).catch(() => '');
-      console.log(`Apify, tentativo ${attempt} fallito. Ultime righe del log dell'attore:\n${log.split('\n').slice(-15).join('\n')}`);
+      const h = { headers: { Authorization: `Bearer ${token}` } };
+      const run = await fetch(`${api}/actor-runs/${runId}`, h).then((x) => x.json()).catch(() => ({}));
+      const log = await fetch(`${api}/actor-runs/${runId}/log`, h).then((x) => x.text()).catch(() => '');
+      console.log(`Apify, tentativo ${attempt} fallito (${run?.data?.status ?? '?'}: ${run?.data?.statusMessage ?? ''}). Ultime righe del log dell'attore:\n${log.split('\n').filter(Boolean).slice(-12).join('\n')}`);
     }
     if (attempt === 2) throw new Error(`Apify HTTP ${r.status}: ${body.slice(0, 200)}`);
     await new Promise((ok) => setTimeout(ok, 20000));

@@ -21,7 +21,7 @@ import { ConnectorModal } from './components/ConnectorModal';
 import { getExportId, syncExport } from './mcpExport';
 import { detectRole, type Role } from './users';
 import { AdminModal } from './components/AdminModal';
-import { publishNewsPrompts, seedNewsCatalog } from './newsAi';
+import { downloadFeedbackXlsx, publishNewsPrompts, seedNewsCatalog } from './newsAi';
 
 function blankTemplate(): PromptTemplate {
   const now = Date.now();
@@ -482,6 +482,7 @@ export default function App() {
                 <span className="menu-user">{user.email}</span>
                 {isAdmin && <button role="menuitem" onClick={() => { setMenuOpen(false); setAdminOpen(true); }}>Admin</button>}
                 {isAdmin && <button role="menuitem" onClick={() => { setMenuOpen(false); setConnectorOpen(true); }}>Connettore Claude</button>}
+                {isAdmin && !demo && <button role="menuitem" onClick={async () => { setMenuOpen(false); try { notify(`Scaricati ${await downloadFeedbackXlsx()} feedback in Excel`); } catch { notify('Esportazione dei feedback non riuscita'); } }}>Esporta feedback (Excel)</button>}
                 <button role="menuitem" onClick={exportJson}>Esporta backup JSON</button>
                 {canEdit && <button role="menuitem" onClick={() => { setMenuOpen(false); fileRef.current?.click(); }}>Importa da JSON</button>}
                 <button role="menuitem" onClick={() => signOut(auth)}>Esci</button>

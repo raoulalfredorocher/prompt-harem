@@ -81,7 +81,6 @@ export function NewsDashboard({ items: catalog, isAdmin, live, notify, openId, o
       <select value={range} onChange={(e) => setRange(e.target.value)} aria-label="Periodo">{RANGES.map((r) => <option key={r.k} value={r.k}>{r.l}</option>)}</select>
       <select value={minIdx} onChange={(e) => setMinIdx(e.target.value)} aria-label="Raoul Index">{INDEX.map((r) => <option key={r.k} value={r.k}>{r.l}</option>)}</select>
       <select value={sort} onChange={(e) => setSort(e.target.value)} aria-label="Ordina"><option value="new">Più recenti</option><option value="old">Meno recenti</option><option value="az">Titolo A-Z</option><option value="index">Raoul Index decrescente</option><option value="indexAsc">Raoul Index crescente</option></select>
-      {isAdmin && <button className="btn btn-ghost" onClick={async () => { try { notify(`Esportati ${await exportFeedback()} feedback`); } catch { notify('Esportazione non riuscita'); } }}>Esporta feedback</button>}
       {isAdmin && <span className="news-status" title={`Aggiornato ${fmt(data.updatedAt)} · ${data.sources} fonti attive · ${hidden} notizie in attesa di traduzione${enr?.error ? ` · ${enr.error}` : ''} · prossimo giro alle ${nextRun()}`} aria-label="Stato della raccolta">ⓘ</span>}
       <select value={src} onChange={(e) => setSrc(e.target.value)} aria-label="Fonte"><option value="">Tutte le fonti</option>{srcs.map((c) => <option key={c}>{c}</option>)}</select>
       {entity && <button className="tag tag-on" onClick={() => setEntity('')}>{entity} ✕</button>}

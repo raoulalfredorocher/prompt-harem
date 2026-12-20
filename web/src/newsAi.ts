@@ -156,6 +156,24 @@ export async function exportFeedback(): Promise<number> {
   await setDoc(doc(db, 'public', 'newsFeedback'), { json: JSON.stringify(items), count: items.length, at: Date.now() });
   return items.length;
 }
+/** Scarica i feedback in Excel (menu account, solo admin). */
+export async function downloadFeedbackXlsx(): Promise<number> {
+  const { xlsxBlob, download } = await import('./xlsx');
+  const snap = await getDocs(collection(db, 'newsFeedback'));
+  type Row = NewsFeedback & { title?: string; url?: string; source?: string; sourceCategory?: string; date?: string; categories?: string[]; event?: string; indexValue?: number; updatedAt?: number; ix?: Record<string, unknown> | null };
+  const list = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Row) })).filter((x) => x.news || x.index)
+    .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+  const ixv = (x: Row, k: string) => (typeof x.ix?.[k] === 'number' ? (x.ix[k] as number) : '');
+  const day = (t?: string | number) => (t ? new Date(t).toLocaleString('it-IT', { timeZone: 'Europe/Rome' }) : '');
+  const rows: (string | number)[][] = [
+    ['Data voto', 'Titolo', 'Fonte', 'Tipo fonte', 'Data notizia', 'Categorie', 'Evento', 'Raoul Index', 'Voto notizia', 'Voto Index', 'Impatto', 'Novità', 'Rilevanza', 'Hype', 'Lancio', 'Link', 'Id'],
+    ...list.map((x) => [day(x.updatedAt), x.title ?? '', x.source ?? '', x.sourceCategory ?? '', day(x.date), (x.categories ?? []).join(', '), x.event ?? '',
+      x.indexValue ?? '', x.news ?? '', x.index ?? '', ixv(x, 'impact'), ixv(x, 'novelty'), ixv(x, 'relevance'), ixv(x, 'hype'),
+      x.ix?.launch === true ? 'sì' : x.ix?.launch === false ? 'no' : '', x.url ?? '', x.id])
+  ];
+  download(xlsxBlob('Feedback', rows), `feedback-raoul-news-${new Date().toISOString().slice(0, 10)}.xlsx`);
+  return list.length;
+}
 export const saveOpinion = (id: string, text: string) => setDoc(doc(db, 'newsOpinions', id), { text, updatedAt: Date.now() });
 
 /* ---------- Raoul Index (formula provvisoria: i criteri definitivi si decideranno con Raoul) ---------- */

@@ -276,9 +276,15 @@
   ],
   "apify": {
     "note": "Account X letti con Apify (solo giro delle 04:30 UTC e avvio manuale): sono le righe X / Twitter con Raccolta attiva. Per i profili con filterAI si tengono solo i post sull'AI. Tetto: si salta il giro se la spesa Apify del mese supera monthlyCapUsd.",
-    "actor": "kaitoeasyapi~twitter-x-data-tweet-scraper-pay-per-result-cheapest",
+    "actor": "fastcrawler~tweet-x-twitter-scraper-0-05-1k-pay-per-result-v2",
     "maxItemsPerHandle": 20,
     "maxRunUsd": 0.15,
-    "monthlyCapUsd": 4
+    "monthlyCapUsd": 4,
+    "fallbackActors": [
+      "clearcaption~x-tweet-scraper-complete",
+      "xquik~x-tweet-scraper",
+      "cryptosignals~twitter-scraper",
+      "kaitoeasyapi~twitter-x-data-tweet-scraper-pay-per-result-cheapest"
+    ]
   }
 }

@@ -186,6 +186,8 @@ function computeIndex(n, w, pre = false) {
 const IX_V = 4;
 const IX_REDO_DAYS = 7; // nuova versione del prompt: si rivalutano solo le notizie degli ultimi 7 giorni (token)
 const romeDay = (d) => new Date(d).toLocaleDateString('sv-SE', { timeZone: 'Europe/Rome' });
+// Edizione del mattino: il giorno D raccoglie anche le notizie del giorno prima dalle 08:00 (16 ore dopo cadono in D).
+const editions = (d) => [...new Set([romeDay(Date.parse(d) + 16 * 3600e3), romeDay(d)])];
 async function scoreIndex(data, model, status, t0) {
   const { body, from } = await catalogBody('index', 'news-agente-raoul-index');
   const w = block(body, 'weights');
@@ -271,8 +273,8 @@ async function select(data, status) {
   const rep = new Map();
   for (const n of data.items.filter((x) => x.inDash && typeof x.index === 'number' && x.index >= r.minIndex).sort((a, b) => prim(b) - prim(a) || b.index - a.index || a.date.localeCompare(b.date))) if (!rep.has(n.event)) rep.set(n.event, n.id);
   const byDay = {};
-  for (const n of data.items) if (n.inDash && typeof n.index === 'number' && n.index >= r.minIndex && rep.get(n.event) === n.id) (byDay[romeDay(n.date)] ??= []).push(n);
-  for (const [d, l] of Object.entries(byDay)) {
+  for (const n of data.items) if (n.inDash && typeof n.index === 'number' && n.index >= r.minIndex && rep.get(n.event) === n.id) for (const d of editions(n.date)) (byDay[d] ??= []).push(n);
+  for (const [d, l] of Object.entries(byDay).sort(([a], [b]) => b.localeCompare(a))) {
     const cur = picks[d] ?? [];
     const taken = new Set(Object.values(picks).flat().map((id) => data.items.find((x) => x.id === id)?.event).filter(Boolean));
     for (const n of l.sort((a, b) => b.index - a.index || prim(b) - prim(a) || a.date.localeCompare(b.date))) {
@@ -286,12 +288,12 @@ async function select(data, status) {
   const minPer = r.minPerDay ?? 3, floor = r.fallbackMinIndex ?? 50;
   const rep2 = new Map();
   for (const n of data.items.filter((x) => x.inDash && typeof x.index === 'number' && x.index >= floor).sort((a, b) => prim(b) - prim(a) || b.index - a.index || a.date.localeCompare(b.date))) if (!rep2.has(n.event)) rep2.set(n.event, n.id);
-  const days = new Set(data.items.filter((n) => n.inDash).map((n) => romeDay(n.date)));
+  const days = [...new Set(data.items.filter((n) => n.inDash).flatMap((n) => editions(n.date)))].sort().reverse();
   for (const d of days) {
     const cur = picks[d] ?? [];
     if (cur.length >= minPer) continue;
     const taken = new Set(Object.values(picks).flat().map((id) => data.items.find((x) => x.id === id)?.event).filter(Boolean));
-    const cand = data.items.filter((n) => n.inDash && romeDay(n.date) === d && typeof n.index === 'number' && n.index >= floor && rep2.get(n.event) === n.id)
+    const cand = data.items.filter((n) => n.inDash && editions(n.date).includes(d) && typeof n.index === 'number' && n.index >= floor && rep2.get(n.event) === n.id)
       .sort((a, b) => b.index - a.index || prim(b) - prim(a) || a.date.localeCompare(b.date));
     for (const n of cand) { if (cur.length >= minPer) break; if (cur.includes(n.id) || taken.has(n.event)) continue; cur.push(n.id); taken.add(n.event); }
     picks[d] = cur;

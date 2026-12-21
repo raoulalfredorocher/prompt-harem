@@ -92,25 +92,26 @@ async function collectApify(now, xs) {
   if (!accounts.length) { console.log('Apify: nessun account X con Raccolta attiva.'); return { spent, items: [] }; }
   const day = new Date(now - 2 * 864e5).toISOString().slice(0, 10);
   const input = { searchTerms: accounts.map((a) => `from:${a.h} since:${day} -filter:replies -filter:retweets`), queryType: 'Latest', maxItems: sel.maxItemsPerHandle };
-  // Un secondo tentativo se l'attore fallisce; nel log la causa riportata da Apify.
-  let r;
-  for (let attempt = 1; attempt <= 2; attempt++) {
-    r = await fetch(`${api}/acts/${sel.actor}/run-sync-get-dataset-items?timeout=280&maxTotalChargeUsd=${sel.maxRunUsd}`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(input), signal: AbortSignal.timeout(300000) });
-    if (r.ok) break;
-    const body = await r.text();
-    const runId = body.match(/run ID: (\w+)/)?.[1];
-    if (runId) {
-      const h = { headers: { Authorization: `Bearer ${token}` } };
-      const run = await fetch(`${api}/actor-runs/${runId}`, h).then((x) => x.json()).catch(() => ({}));
-      const log = await fetch(`${api}/actor-runs/${runId}/log`, h).then((x) => x.text()).catch(() => '');
-      console.log(`Apify, tentativo ${attempt} fallito (${run?.data?.status ?? '?'}: ${run?.data?.statusMessage ?? ''}). Ultime righe del log dell'attore:\n${log.split('\n').filter(Boolean).slice(-12).join('\n')}`);
-    }
-    if (attempt === 2) throw new Error(`Apify HTTP ${r.status}: ${body.slice(0, 200)}`);
-    await new Promise((ok) => setTimeout(ok, 20000));
+  // Catena di attori: se uno fallisce o viene dismesso si passa al successivo (stesso tetto di spesa per giro).
+  const actors = [sel.actor, ...(sel.fallbackActors ?? [])];
+  const handles = accounts.map((a) => a.h);
+  const generic = { ...input, twitterHandles: handles, handles, usernames: handles, startUrls: handles.map((h) => ({ url: `https://x.com/${h}` })), sort: 'Latest', maxTweetsPerUser: sel.maxItemsPerHandle, maxItems: sel.maxItemsPerHandle * handles.length };
+  let data = null, used = '';
+  for (const actor of actors) {
+    try {
+      const r = await fetch(`${api}/acts/${actor}/run-sync-get-dataset-items?timeout=280&maxTotalChargeUsd=${sel.maxRunUsd}`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(actor === sel.actor ? input : generic), signal: AbortSignal.timeout(300000) });
+      const body = await r.text();
+      if (!r.ok) { console.log(`Apify ${actor}: HTTP ${r.status} ${body.slice(0, 160).replace(/\s+/g, ' ')}`); continue; }
+      const arr = JSON.parse(body);
+      if (Array.isArray(arr) && arr.some((t) => (t.url || t.twitterUrl) && (t.text || t.full_text))) { data = arr; used = actor; break; }
+      console.log(`Apify ${actor}: nessun tweet utilizzabile`);
+    } catch (e) { console.log(`Apify ${actor}: ${e.message}`); }
   }
-  const data = await r.json();
+  if (!data) throw new Error(`nessun attore Apify ha risposto (${actors.join(', ')})`);
+  console.log(`Apify: attore usato ${used}`);
   const by = new Map(accounts.map((a) => [a.h, a]));
-  const items = (Array.isArray(data) ? data : []).filter((t) => t.url && t.text && !t.isRetweet && !t.isReply).map((t) => {
+  const items = data.map((t) => ({ ...t, url: t.url || t.twitterUrl, text: t.text || t.full_text, createdAt: t.createdAt || t.created_at, author: t.author || { userName: t.user?.screen_name || t.username || t.userName, name: t.user?.name } }))
+    .filter((t) => t.url && t.text && !t.isRetweet && !t.isReply && !t.retweeted_status).map((t) => {
     const a = by.get(String(t.author?.userName || '').toLowerCase()) || { id: 'x', name: t.author?.name || 'X', category: 'X / Twitter', market: '' };
     const text = t.text.replace(/https:\/\/t\.co\/\S+/g, '').replace(/\s+/g, ' ').trim();
     const media = (t.extendedEntities?.media || t.entities?.media || t.media || [])[0];

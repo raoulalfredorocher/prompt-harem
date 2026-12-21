@@ -28,6 +28,7 @@ concurrency:
 
 permissions:
   contents: write
+  issues: write
 
 jobs:
   collect:
@@ -64,3 +65,19 @@ jobs:
           git add news.json
           git commit -qm "Notizie del $(date -u +%F)"
           git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" news-data
+      - name: Avviso se la sezione di oggi è vuota
+        # Dopo il giro delle 05:20 UTC (o qualsiasi giro dopo le 06 UTC): se Raoul News AI 24 non ha notizie per oggi
+        # si apre una issue, che GitHub notifica per email al proprietario del repository.
+        if: always() && hashFiles('data/news.json') != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          N=$(node -e "const d=require('./data/news.json');const t=new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Rome'});console.log((d.picks?.[t]??[]).length)")
+          H=$(date -u +%H)
+          echo "Notizie in Raoul News AI 24 per oggi: $N"
+          if [ "$N" = "0" ] && [ "$H" -ge 5 ]; then
+            T="Raoul News AI 24 vuota il $(TZ=Europe/Rome date +%F)"
+            if ! gh api "repos/${{ github.repository }}/issues?state=open&per_page=50" --jq '.[].title' | grep -qF "$T"; then
+              gh api "repos/${{ github.repository }}/issues" -f title="$T" -f body="Il giro ${{ github.run_id }} ha chiuso senza notizie per oggi. Log: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" >/dev/null
+            fi
+          fi

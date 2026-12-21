@@ -1,5 +1,5 @@
 {
-  "version": 9,
+  "version": 10,
   "note": "Elementi del catalogo per Raoul News AI 24. L'app li crea all'apertura (solo admin) se mancano; con una versione nuova li aggiorna salvando la precedente nello storico.",
   "items": [
     {
@@ -120,7 +120,7 @@
           "url": "https://github.com/raoulalfredorocher/prompt-harem/blob/main/news/enrich.mjs"
         }
       ],
-      "body": "<role>\nAgente di selezione di Raoul News AI 24.\n</role>\n\n<schedule>\nTre volte al giorno, dopo l'agente Raoul Index.\n</schedule>\n\n<rules>\n{\"maxPerDay\": 5, \"minIndex\": 80}\n</rules>\n\n<instructions>\n1. Raggruppa le notizie classificate per giorno di pubblicazione (ora italiana).\n2. Per ogni giorno ordina per Raoul Index decrescente e tieni le prime maxPerDay con Index almeno minIndex.\n3. Se meno di maxPerDay notizie raggiungono minIndex, pubblicane meno: nessun riempitivo.\n4. Salva la selezione nell'archivio: la sezione Raoul News AI 24 mostra solo queste notizie, con l'area Azione.\n</instructions>"
+      "body": "<role>\nAgente di selezione di Raoul News AI 24.\n</role>\n\n<schedule>\nTre volte al giorno, dopo l'agente Raoul Index.\n</schedule>\n\n<rules>{\"maxPerDay\":5,\"minIndex\":80,\"minPerDay\":3,\"fallbackMinIndex\":50}</rules>\n\n<instructions>\n1. Raggruppa le notizie classificate per giorno di pubblicazione (ora italiana).\n2. Per ogni giorno ordina per Raoul Index decrescente e tieni le prime maxPerDay con Index almeno minIndex.\n3. Se meno di maxPerDay notizie raggiungono minIndex, pubblicane meno: nessun riempitivo.\n4. Salva la selezione nell'archivio: la sezione Raoul News AI 24 mostra solo queste notizie, con l'area Azione.\n</instructions>"
     },
     {
       "id": "news-capability-arricchimento",

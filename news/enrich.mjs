@@ -281,6 +281,21 @@ async function select(data, status) {
     }
     picks[d] = cur;
   }
+  // Minimo garantito: se un giorno ha meno di minPerDay notizie da >= minIndex, si completa con le migliori del giorno
+  // (Index >= fallbackMinIndex, una per evento, fonte primaria preferita), così la sezione non resta mai vuota.
+  const minPer = r.minPerDay ?? 3, floor = r.fallbackMinIndex ?? 50;
+  const rep2 = new Map();
+  for (const n of data.items.filter((x) => x.inDash && typeof x.index === 'number' && x.index >= floor).sort((a, b) => prim(b) - prim(a) || b.index - a.index || a.date.localeCompare(b.date))) if (!rep2.has(n.event)) rep2.set(n.event, n.id);
+  const days = new Set(data.items.filter((n) => n.inDash).map((n) => romeDay(n.date)));
+  for (const d of days) {
+    const cur = picks[d] ?? [];
+    if (cur.length >= minPer) continue;
+    const taken = new Set(Object.values(picks).flat().map((id) => data.items.find((x) => x.id === id)?.event).filter(Boolean));
+    const cand = data.items.filter((n) => n.inDash && romeDay(n.date) === d && typeof n.index === 'number' && n.index >= floor && rep2.get(n.event) === n.id)
+      .sort((a, b) => b.index - a.index || prim(b) - prim(a) || a.date.localeCompare(b.date));
+    for (const n of cand) { if (cur.length >= minPer) break; if (cur.includes(n.id) || taken.has(n.event)) continue; cur.push(n.id); taken.add(n.event); }
+    picks[d] = cur;
+  }
   data.picks = Object.fromEntries(Object.entries(picks).filter(([, l]) => l.length).sort(([a], [b]) => b.localeCompare(a)));
   status.picks = Object.values(data.picks).reduce((a, l) => a + l.length, 0);
   console.log(`Selezione (${from}): ${status.picks} notizie in ${Object.keys(data.picks).length} giorni`);

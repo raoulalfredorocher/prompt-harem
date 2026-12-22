@@ -4,7 +4,7 @@ import { renderPrompt, type PromptTemplate } from '../../shared/core';
 import { BASE, getKey, template, type NewsAi } from './newsAi';
 import type { NewsItem } from './newsStore';
 import type { CardSpec } from './socialCard';
-import { parsePost, unverifiedNumbers } from './socialText';
+import { parsePost, unverifiedNumbers, weakness } from './socialText';
 
 export type Channel = 'linkedin' | 'instagram' | 'medium';
 export const CHANNELS: { k: Channel; label: string; create: string }[] = [
@@ -40,7 +40,7 @@ export function subscribeCabin(cb: (l: SocialItem[]) => void, onErr: (e: Error) 
   return onSnapshot(collection(db, 'socialItems'), (s) => cb(s.docs.map((d) => ({ ...(d.data() as Omit<SocialItem, 'id'>), id: d.id })).sort((a, b) => b.at - a.at)), onErr);
 }
 export async function savePost(id: string, ch: Channel, p: SocialPost): Promise<void> {
-  if (DEMO) { setMem(mem.map((x) => (x.id === id ? { ...x, posts: { ...x.posts, [ch]: p } } : x))); return; }
+  if (DEMO) { setMem(mem.map((x) => (x.id === id ? { ...x, posts: { ...x.posts, [ch]: p } } : x))); await new Promise((ok) => setTimeout(ok, 50)); return; } // come Firestore: prima arriva il dato, poi la conferma
   // Firestore rifiuta i campi undefined: il passaggio in JSON li toglie.
   await updateDoc(doc(db, 'socialItems', id), { [`posts.${ch}`]: JSON.parse(JSON.stringify(p)) });
 }
@@ -73,9 +73,9 @@ const ladder = () => (ladderP ??= (async () => {
   return l.length ? l : ['gemini-flash-latest', 'gemini-flash-lite-latest'];
 })().catch((e) => { ladderP = undefined; throw e; }));
 
-async function call(model: string, prompt: string, readPage: boolean): Promise<string> {
+async function call(model: string, prompt: string, readPage: boolean, ms: number): Promise<string> {
   const r = await fetch(`${BASE}/models/${model}:generateContent`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': await apiKey() }, signal: AbortSignal.timeout(90000),
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': await apiKey() }, signal: AbortSignal.timeout(ms),
     body: JSON.stringify({
       contents: [{ role: 'user', parts: [{ text: prompt }] }],
       // Con url_context il modello legge l'articolo intero; la modalità JSON non è compatibile con gli strumenti su tutti i modelli.
@@ -98,16 +98,35 @@ export async function createPost(it: SocialItem, ch: Channel, catalog: PromptTem
     data: new Date(it.date).toLocaleDateString('it-IT', { day: 'numeric', month: 'long', year: 'numeric' }), parere: it.opinion, guida_stile: style.guide,
     post_esempio: [...mine, style.examples].join('\n\n---\n\n')
   });
-  let last: unknown;
-  for (const model of await ladder()) for (const readPage of [true, false]) {
-    try {
-      const p = parsePost(await call(model, text, readPage), ch);
-      const known = [it.title, it.summary, it.tldr.join(' '), it.opinion, it.date, it.url].join(' ');
-      return { ...p, model, at: Date.now(), check: unverifiedNumbers([p.title, p.subtitle, p.text, JSON.stringify(p.card)].join(' '), known) };
-    } catch (e) {
-      last = e;
-      if (/ (429|503|404)$/.test(String((e as Error).message))) break; // quota o modello non disponibile: passa al successivo
+  const known = [it.title, it.summary, it.tldr.join(' '), it.opinion, it.date, it.url].join(' ');
+  const end = Date.now() + 150000; // tetto complessivo: oltre, si tiene il risultato migliore
+  let last: unknown, spare: SocialPost | undefined;
+  const attempt = async (model: string, prompt: string, readPage: boolean) => {
+    const p = parsePost(await call(model, prompt, readPage, Math.min(readPage ? 60000 : 45000, Math.max(5000, end - Date.now()))), ch);
+    const post: SocialPost = { ...p, model, at: Date.now(), check: unverifiedNumbers([p.title, p.subtitle, p.text, JSON.stringify(p.card)].join(' '), known) };
+    return { post, weak: weakness(p.text, it.opinion, ch) };
+  };
+  models: for (const model of await ladder()) {
+    let busyRetry = !model.endsWith('-lite'); // i Flash scrivono meglio: un 503 merita una seconda prova
+    for (const readPage of [true, false]) for (;;) {
+      if (Date.now() > end) { if (spare) return spare; throw last instanceof Error ? last : new Error('Gemini non risponde, riprova tra poco'); }
+      try {
+        let r = await attempt(model, text, readPage);
+        if (r.weak) {
+          spare ??= r.post;
+          r = await attempt(model, `${text}\n\n<revision>\nLa tua bozza precedente non va bene: ${r.weak}. Bozza: ${JSON.stringify(r.post.text)}\nRiscrivila rispettando tutte le istruzioni: esprimi la posizione dell'autore con parole nuove, racconta il fatto della notizia e spiega che cosa cambia in pratica per un'azienda. Resta il divieto di inventare fatti.\n</revision>`, readPage);
+        }
+        if (!r.weak) return r.post;
+        spare = r.post; break;
+      } catch (e) {
+        last = e;
+        const code = String((e as Error).message).match(/^Gemini (\d{3})$/)?.[1];
+        if (code === '503' && busyRetry) { busyRetry = false; await new Promise((ok) => setTimeout(ok, 6000)); continue; }
+        if (code === '429' || code === '503' || code === '404') continue models; // quota o modello non disponibile
+        break;
+      }
     }
   }
+  if (spare) return spare;
   throw last instanceof Error ? last : new Error('nessun modello disponibile');
 }

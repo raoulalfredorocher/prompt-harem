@@ -3,7 +3,7 @@ import type { PromptTemplate } from '../../../shared/core';
 import { auth } from '../firebase';
 import { CHANNELS, createPost, loadStyle, savePost, saveStyle, subscribeCabin, type Channel, type SocialItem, type SocialPost, type SocialStyle } from '../social';
 import { CARD_SIZE, drawCard } from '../socialCard';
-import { mdToHtml } from '../socialText';
+import { mdToHtml, sourceLabel } from '../socialText';
 import { indexColor } from '../newsAi';
 import { Modal } from './Modal';
 
@@ -67,8 +67,8 @@ function PostView({ it, ch, post, busy, notify, onCreate }: { it: SocialItem; ch
   const canvas = useRef<HTMLCanvasElement>(null);
   const author = auth.currentUser?.displayName || 'Raoul Alfredo Rocher';
   useEffect(() => {
-    if (post && canvas.current) drawCard(canvas.current, { ...post.card, title: cardTitle || post.card.title }, CARD_SIZE[ch], it.source, author).catch(() => notify('Grafica non riuscita'));
-  }, [post, cardTitle, ch, it.source, author, notify]);
+    if (post && canvas.current) drawCard(canvas.current, { ...post.card, title: cardTitle || post.card.title }, CARD_SIZE[ch], sourceLabel(it.source, it.url), author).catch(() => notify('Grafica non riuscita'));
+  }, [post, cardTitle, ch, it.source, it.url, author, notify, busy]); // busy: la tela esiste solo a creazione finita
   if (busy) return <section className="detail-area" aria-live="polite"><p className="news-progress">Leggo l'articolo e scrivo a partire dal tuo parere. Può servire circa un minuto.</p></section>;
   if (!post) return <section className="detail-area"><p className="meta">Contenuto non ancora creato.</p><div><button className="btn btn-primary" onClick={onCreate}>Riprova</button></div></section>;
   const dirty = text !== post.text || title !== (post.title ?? '') || cardTitle !== post.card.title;

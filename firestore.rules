@@ -107,6 +107,18 @@ service cloud.firestore {
       allow write: if isOwner();
     }
 
+    // Cabina social: notizie con il parere e i contenuti generati (bozze private).
+    match /socialItems/{id} {
+      allow read, delete: if isOwner();
+      allow create, update: if isOwner()
+        && request.resource.data.title is string && request.resource.data.opinion is string
+        && request.resource.data.opinion.size() >= 150;
+    }
+    // Voce e post di esempio dell'autore: dati personali, mai pubblici né nel repository.
+    match /socialStyle/{id} {
+      allow read, write: if isOwner();
+    }
+
     match /newsOpinions/{id} {
       allow read: if isOwner();
       allow write: if isOwner() && request.resource.data.text is string

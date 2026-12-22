@@ -408,6 +408,7 @@ textarea.mono { font: 0.9rem/1.6 var(--font-mono); }
 .sent-alarm { background: #f8dfe0; color: var(--danger); }
 .detail-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .detail-actions a.btn { text-decoration: none; }
+.detail-actions a.btn-ghost { color: inherit; }
 .gen-box textarea, textarea.opinion { width: 100%; border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; background: var(--surface); resize: vertical; }
 .opinion-text { white-space: pre-wrap; background: var(--bg); border-radius: 12px; padding: 10px 12px; }
 .meta.warn { color: var(--cap-ink); }
@@ -430,3 +431,11 @@ textarea.mono { font: 0.9rem/1.6 var(--font-mono); }
 /* Feedback sulle notizie */
 .feedback-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 6px 0; }
 .feedback-row .meta { min-width: 120px; }
+/* Cabina social */
+.cabin-head { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
+
+.cabin-opinion { margin: 0; padding-left: 14px; border-left: 3px solid var(--primary-soft); display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.cabin-cols { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+.cabin-text, .cabin-graphic { display: flex; flex-direction: column; gap: 10px; }
+.cabin-graphic canvas { width: 100%; height: auto; border: 1px solid var(--line); border-radius: 12px; }
+@media (max-width: 720px) { .cabin-cols { grid-template-columns: 1fr; } }

@@ -16,8 +16,8 @@ export const AI_V = 2;
 
 /* ---------- Gemini (chiave dell'admin, già in config/gemini) ---------- */
 let keyP: Promise<string> | undefined;
-const getKey = () => (keyP ??= getDoc(doc(db, 'config', 'gemini')).then((s) => String(s.data()?.apiKey ?? '')).catch(() => ''));
-const BASE = 'https://generativelanguage.googleapis.com/v1beta';
+export const getKey = () => (keyP ??= getDoc(doc(db, 'config', 'gemini')).then((s) => String(s.data()?.apiKey ?? '')).catch(() => ''));
+export const BASE = 'https://generativelanguage.googleapis.com/v1beta';
 
 /** Sceglie il modello Flash-Lite più recente disponibile (poi Flash): gli id cambiano spesso, quindi niente nomi fissi. */
 let modelP: Promise<string> | undefined;
@@ -57,7 +57,7 @@ async function generate(prompt: string, json: boolean): Promise<string> {
 
 /* ---------- prompt dal catalogo (modificabili da Raoul), con la versione di seed come riserva ---------- */
 const seedById = new Map(CATALOG.items.map((t) => [t.id, t]));
-function template(items: PromptTemplate[], id: string): Pick<PromptTemplate, 'body' | 'variables'> {
+export function template(items: PromptTemplate[], id: string): Pick<PromptTemplate, 'body' | 'variables'> {
   const t = items.find((p) => p.id === id);
   if (t?.body) return t;
   const s = seedById.get(id)!;

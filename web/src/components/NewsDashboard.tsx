@@ -45,7 +45,7 @@ function IndexBadge({ v, big, prov }: { v: number; big?: boolean; prov?: boolean
   return <span className={`rindex ${big ? 'rindex-big' : ''}`} style={{ background: prov ? '#b8b8b8' : indexColor(v) }} title={prov ? 'Raoul Index provvisorio: l\'agente non l\'ha ancora calcolato' : 'Raoul Index'}>{prov ? `~${v}` : v}</span>;
 }
 
-interface Props { items: PromptTemplate[]; isAdmin: boolean; live: boolean; notify: (m: string) => void; onCreateContent: (n: NewsItem, ai?: NewsAi) => void }
+interface Props { items: PromptTemplate[]; isAdmin: boolean; live: boolean; notify: (m: string) => void; onCreateContent: (n: NewsItem, ai: NewsAi | undefined, opinion: string) => void }
 type DashProps = Omit<Props, 'onCreateContent'> & { openId?: string; onGoTop?: (id: string) => void };
 type TopProps = Props & { openId?: string; onGoDash?: (id: string) => void };
 
@@ -184,7 +184,7 @@ function related(n: NewsItem, all: NewsItem[], ai: Map<string, NewsAi>): NewsIte
 
 function Detail({ n, ai, all, aiMap, index, catalog, isAdmin, live, notify, pendingNote, onClose, onOpen, onEntity, onCreate, actions, extra }: {
   actions?: boolean; extra?: ReactNode; n: NewsItem; ai?: NewsAi; pendingNote: string; all: NewsItem[]; aiMap: Map<string, NewsAi>; index: number; catalog: PromptTemplate[]; isAdmin: boolean; live: boolean; notify: (m: string) => void;
-  onClose: () => void; onOpen: (n: NewsItem) => void; onEntity: (e: string) => void; onCreate: () => void;
+  onClose: () => void; onOpen: (n: NewsItem) => void; onEntity: (e: string) => void; onCreate: (opinion: string) => void;
 }) {
   const [op, setOp] = useState('');
   const [opSaved, setOpSaved] = useState<number | null>(null);
@@ -194,10 +194,16 @@ function Detail({ n, ai, all, aiMap, index, catalog, isAdmin, live, notify, pend
   useEffect(() => {
     setOp(''); setOpSaved(null); setOpEdit(false); setMsg(null);
     if (live) loadOpinion(n.id).then((o) => { if (o) { setOp(o.text); setOpSaved(o.updatedAt); } else setOpEdit(true); }).catch(() => setOpEdit(true));
+    else setOpEdit(true);
   }, [n.id, live]);
   const rel = useMemo(() => related(n, all, aiMap), [n, all, aiMap]);
   const save = async () => {
     try { await saveOpinion(n.id, op.trim()); setOpSaved(Date.now()); setOpEdit(false); notify('Opinione salvata'); } catch { notify('Salvataggio non riuscito'); }
+  };
+  const create = async () => {
+    setBusy('create');
+    try { if (live && (opEdit || !opSaved)) await saveOpinion(n.id, op.trim()); onCreate(op.trim()); } catch { notify('Salvataggio non riuscito'); }
+    setBusy('');
   };
   const gen = useCallback(async (kind: 'whatsapp' | 'email') => {
     setBusy(kind);
@@ -251,7 +257,7 @@ function Detail({ n, ai, all, aiMap, index, catalog, isAdmin, live, notify, pend
       {actions && <section className="detail-area">
         <h3 className="detail-area-title">3 · Azione</h3>
         <div className="detail-actions">
-          {isAdmin && <button className="btn btn-ghost" disabled={!opSaved || len < OPINION_MIN} title={!opSaved || len < OPINION_MIN ? 'Prima salva il tuo parere (minimo 150 caratteri)' : ''} onClick={onCreate}>Crea un contenuto</button>}
+          {isAdmin && <button className="btn btn-ghost" disabled={!!busy || len < OPINION_MIN} title={len < OPINION_MIN ? 'Prima scrivi il tuo parere (minimo 150 caratteri)' : ''} onClick={create}>Crea un contenuto</button>}
           {isAdmin && <button className="btn btn-ghost" disabled={!!busy} onClick={() => gen('whatsapp')}>{busy === 'whatsapp' ? 'Scrivo…' : 'Scrivi un messaggio veloce'}</button>}
           {isAdmin && <button className="btn btn-ghost" disabled={!!busy} onClick={() => gen('email')}>{busy === 'email' ? 'Scrivo…' : 'Scrivi una mail professionale'}</button>}
           <a className="btn btn-primary" href={n.url} target="_blank" rel="noopener noreferrer">Leggi la fonte →</a>
@@ -352,15 +358,7 @@ export function TopNews({ items: catalog, isAdmin, live, notify, onCreateContent
       })}</div>
     </section>)}
     {open && <Detail actions n={open} ai={ai.get(open.id)} all={items} aiMap={ai} index={open.index ?? 0} catalog={catalog} isAdmin={isAdmin} live={live} notify={notify} pendingNote=""
-      onClose={() => setOpen(null)} onOpen={setOpen} onEntity={() => undefined} onCreate={() => { onCreateContent(open, ai.get(open.id)); setOpen(null); }}
+      onClose={() => setOpen(null)} onOpen={setOpen} onEntity={() => undefined} onCreate={(opinion) => { onCreateContent(open, ai.get(open.id), opinion); setOpen(null); }}
       extra={onGoDash ? <button className="btn btn-ghost" onClick={() => onGoDash(open.id)}>Apri nella Dashboard →</button> : null} />}
-  </>;
-}
-
-export function SocialCabin({ n, ai, onBack }: { n: NewsItem | null; ai?: NewsAi; onBack: () => void }) {
-  return <>
-    <p className="lead">Cabina social: qui creerai i contenuti a partire dalle notizie. Sezione in preparazione.</p>
-    {n && <article className="card news-card"><h3 className="card-title">{ai?.titleIt || n.title}</h3><p className="card-desc">{ai?.summary || n.excerpt}</p><footer className="card-foot"><strong className="news-source">{n.source}</strong><span className="spacer" /><a className="btn btn-primary" href={n.url} target="_blank" rel="noopener noreferrer">Leggi →</a></footer></article>}
-    <div><button className="btn btn-ghost" onClick={onBack}>← Torna a Raoul News AI 24</button></div>
   </>;
 }

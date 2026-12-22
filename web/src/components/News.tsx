@@ -4,7 +4,9 @@ import { Modal } from './Modal';
 import { deleteSource, saveSource, seedSourcesOnce, subscribeSources, type NewsItem, type SourceRow } from '../newsStore';
 import type { NewsAi } from '../newsAi';
 import type { PromptTemplate } from '../../../shared/core';
-import { NewsDashboard, SocialCabin, TopNews } from './NewsDashboard';
+import { NewsDashboard, TopNews } from './NewsDashboard';
+import { SocialCabin } from './SocialCabin';
+import { sendToCabin } from '../social';
 import SELECTION from '../../../news/selection.json';
 
 const PICK = new Map(SELECTION.sources.map((x) => [x.n, x]));
@@ -24,7 +26,9 @@ export function News({ live, canEdit, canDelete, notify, items }: { live: boolea
   const [i, setI] = useState(visible[0]);
   const [focus, setFocus] = useState<{ step: number; id: string } | null>(null);
   const jump = (step: number, id: string) => { setFocus({ step, id }); go(step); };
-  const [cabin, setCabin] = useState<{ n: NewsItem; ai?: NewsAi } | null>(null);
+  const toCabin = async (n: NewsItem, ai: NewsAi | undefined, opinion: string) => {
+    try { await sendToCabin(n, ai, opinion); go(3); } catch { notify('Invio alla Cabina social non riuscito'); }
+  };
   const [rows, setRows] = useState<SourceRow[]>(live ? [] : STATIC);
   const [editing, setEditing] = useState<SourceRow | null>(null);
   const [onlyActive, setOnlyActive] = useState(false);
@@ -88,8 +92,8 @@ export function News({ live, canEdit, canDelete, notify, items }: { live: boolea
               </table>
             </div>
           </> : i === 1 ? <NewsDashboard items={items} isAdmin={canDelete} live={live} notify={notify} openId={focus?.step === 1 ? focus.id : undefined} onGoTop={(id) => jump(2, id)} />
-            : i === 2 ? <TopNews items={items} isAdmin={canDelete} live={live} notify={notify} openId={focus?.step === 2 ? focus.id : undefined} onGoDash={visible.includes(1) ? (id) => jump(1, id) : undefined} onCreateContent={(n, ai) => { setCabin({ n, ai }); go(3); }} />
-            : i === 3 ? <SocialCabin n={cabin?.n ?? null} ai={cabin?.ai} onBack={() => go(2)} /> : <p className="lead">Sezione in preparazione.</p>}
+            : i === 2 ? <TopNews items={items} isAdmin={canDelete} live={live} notify={notify} openId={focus?.step === 2 ? focus.id : undefined} onGoDash={visible.includes(1) ? (id) => jump(1, id) : undefined} onCreateContent={toCabin} />
+            : i === 3 ? <SocialCabin catalog={items} notify={notify} onGoNews={() => go(2)} /> : <p className="lead">Sezione in preparazione.</p>}
         </section>
       </div>
       {editing && (

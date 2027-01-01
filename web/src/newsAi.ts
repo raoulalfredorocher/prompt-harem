@@ -1,6 +1,7 @@
-import { collection, doc, getDoc, getDocs, onSnapshot, setDoc, writeBatch, type Unsubscribe } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocFromServer, getDocs, setDoc } from 'firebase/firestore';
 import { db } from './firebase';
-import { normalizeTemplate, renderPrompt, type PromptTemplate } from '../../shared/core';
+import { getKey } from './api';
+import { TRANSLATOR_ID, normalizeTemplate, renderPrompt, type PromptTemplate } from '../../shared/core';
 import CATALOG from '../../seed/news-catalog.json';
 import type { NewsItem } from './newsStore';
 
@@ -12,11 +13,10 @@ export interface NewsAi {
   entities: { name: string; type: string }[]; model?: string; at?: number; v?: number; noText?: boolean;
 }
 /** Versione della classificazione prodotta dal job (news/enrich.mjs): sotto questa la notizia non si mostra. */
-export const AI_V = 2;
+export const AI_V = 2; // soglia minima accettata; quella prodotta oggi dal job è in news/enrich.mjs
 
 /* ---------- Gemini (chiave dell'admin, già in config/gemini) ---------- */
-let keyP: Promise<string> | undefined;
-export const getKey = () => (keyP ??= getDoc(doc(db, 'config', 'gemini')).then((s) => String(s.data()?.apiKey ?? '')).catch(() => ''));
+export { getKey };
 export const BASE = 'https://generativelanguage.googleapis.com/v1beta';
 
 /** Sceglie il modello Flash-Lite più recente disponibile (poi Flash): gli id cambiano spesso, quindi niente nomi fissi. */
@@ -70,48 +70,11 @@ const FALLBACK_TR = `<rules>
 </rules>`;
 /** Regole di traduzione riusate dal template "Traduttore Linguistico" del catalogo. */
 function translationRules(items: PromptTemplate[]): string {
-  const t = items.find((p) => /traduttore/i.test(p.title));
+  const t = items.find((p) => p.id === TRANSLATOR_ID);
   if (!t) return FALLBACK_TR;
   const pick = (tag: string) => t.body.match(new RegExp(`<${tag}>[\\s\\S]*?</${tag}>`))?.[0] ?? '';
   const out = [pick('rules'), pick('style_constraints')].filter(Boolean).join('\n\n').replace(/\{\{[^}]+\}\}/g, 'la lingua originale');
   return out || FALLBACK_TR;
-}
-
-const cats = new Set<string>(NEWS_CATEGORIES);
-function clean(x: Partial<NewsAi>, model: string): NewsAi {
-  const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
-  return {
-    titleIt: str(x.titleIt).slice(0, 300), summary: str(x.summary).slice(0, 1200),
-    categories: (Array.isArray(x.categories) ? x.categories : []).map(str).filter((c) => cats.has(c)).slice(0, 3),
-    sentiment: (SENTIMENTS as readonly string[]).includes(str(x.sentiment)) ? str(x.sentiment) : 'Fattuale',
-    tldr: (Array.isArray(x.tldr) ? x.tldr : []).map(str).filter(Boolean).slice(0, 3),
-    entities: (Array.isArray(x.entities) ? x.entities : []).map((e) => ({ name: str(e?.name).slice(0, 60), type: str(e?.type) || 'Topic' })).filter((e) => e.name).slice(0, 6),
-    model, at: Date.now()
-  };
-}
-
-/** Arricchisce un lotto (max ~15) con la capability del catalogo e salva in newsAi/{id}. */
-export async function enrichBatch(batch: NewsItem[], items: PromptTemplate[]): Promise<number> {
-  const input = batch.map((n) => ({ id: n.id, title: n.title, excerpt: n.excerpt.slice(0, 600), source: n.source, lang: n.lang ?? '' }));
-  const { text } = renderPrompt(template(items, 'news-capability-arricchimento'), { regole_traduzione: translationRules(items), notizie: JSON.stringify(input, null, 1) });
-  const raw = await generate(text, true);
-  const arr = JSON.parse(raw.replace(/^```(?:json)?|```$/g, '')) as (Partial<NewsAi> & { id?: string })[];
-  const model = await pickModel();
-  const b = writeBatch(db);
-  let n = 0;
-  arr.forEach((x, k) => {
-    const id = batch.find((i) => i.id === x.id)?.id ?? batch[k]?.id;
-    if (!id) return;
-    const v = clean(x, model);
-    if (!v.titleIt) return;
-    b.set(doc(db, 'newsAi', id), v); n++;
-  });
-  await b.commit();
-  return n;
-}
-
-export function subscribeAi(cb: (m: Map<string, NewsAi>) => void, onErr: (e: Error) => void): Unsubscribe {
-  return onSnapshot(collection(db, 'newsAi'), (s) => cb(new Map(s.docs.map((d) => [d.id, d.data() as NewsAi]))), onErr);
 }
 
 /* ---------- Azione: messaggio WhatsApp ed email ---------- */
@@ -150,7 +113,19 @@ export function saveFeedback(n: NewsItem, ai: NewsAi | undefined, indexValue: nu
   });
 }
 /** Copia dei feedback in public/newsFeedback, leggibile dal job e da Claude per ricalibrare Index e selezione. */
-export async function exportFeedback(): Promise<number> {
+export async function exportFeedback(only?: string): Promise<number> {
+  const pubDoc = doc(db, 'public', 'newsFeedback');
+  if (only) {
+    // Un solo voto cambiato: si aggiorna la copia pubblica senza rileggere tutti i feedback.
+    const [pub, one] = await Promise.all([getDoc(pubDoc), getDoc(doc(db, 'newsFeedback', only))]);
+    if (pub.exists()) {
+      const list = (JSON.parse(String(pub.data()!.json ?? '[]')) as { id: string }[]).filter((x) => x.id !== only);
+      const v = one.data() as NewsFeedback | undefined;
+      if (v && (v.news || v.index)) list.push({ ...v, id: only } as { id: string });
+      await setDoc(pubDoc, { json: JSON.stringify(list), count: list.length, at: Date.now() });
+      return list.length;
+    }
+  }
   const snap = await getDocs(collection(db, 'newsFeedback'));
   const items = snap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((x) => (x as NewsFeedback).news || (x as NewsFeedback).index);
   await setDoc(doc(db, 'public', 'newsFeedback'), { json: JSON.stringify(items), count: items.length, at: Date.now() });
@@ -188,7 +163,8 @@ export function raoulIndex(n: NewsItem, ai?: NewsAi): number {
   v -= Math.min(10, Math.floor(age / 3));
   return Math.max(1, Math.min(100, Math.round(v)));
 }
-export const indexColor = (v: number) => `hsl(${Math.round((v - 1) * 1.2)}, 62%, 42%)`;
+/** Da rosso a verde; la luminosità scende verso il giallo e il verde per tenere leggibile il numero bianco (contrasto di almeno 4,5). */
+export const indexColor = (v: number) => { const h = Math.round((v - 1) * 1.2); return `hsl(${h}, 62%, ${Math.round(46 - 17 * Math.min(1, h / 55))}%)`; };
 
 /* ---------- Agente, capability e template di Raoul News AI 24 nel catalogo (creati dall'app, solo admin) ---------- */
 /** Crea a ogni apertura gli elementi mancanti; con una versione nuova aggiorna quelli esistenti salvando la precedente nello storico. */
@@ -200,7 +176,8 @@ export async function seedNewsCatalog(existing: PromptTemplate[], save: (p: Prom
     const now = Date.now();
     const next = normalizeTemplate(s.id, { ...s, favorite: false, usageCount: 0, createdAt: now, updatedAt: now });
     const prev = existing.find((p) => p.id === s.id);
-    if (!prev) { await save(next); n++; }
+    // L'elenco può venire da una cache vecchia: prima di creare si controlla sul server, per non sovrascrivere le modifiche di Raoul.
+    if (!prev) { if ((await getDocFromServer(doc(db, 'prompts', s.id))).exists()) continue; await save(next); n++; }
     else if (v > 0 && v < CATALOG.version && prev.body !== next.body) { await saveVersion(prev, { ...next, createdAt: prev.createdAt, usageCount: prev.usageCount, favorite: prev.favorite }, `Aggiornamento automatico v${CATALOG.version}`); n++; }
   }
   if (v < CATALOG.version) await setDoc(flag, { catalogVersion: CATALOG.version }, { merge: true });
@@ -213,7 +190,7 @@ export async function publishNewsPrompts(items: PromptTemplate[]): Promise<boole
   const body = (id: string) => items.find((p) => p.id === id)?.body ?? '';
   const data = {
     capability: body('news-capability-arricchimento'), index: body('news-agente-raoul-index'), selection: body('news-agente-selezione'), digest: body('news-agente-resoconto'), whatsapp: body('news-template-whatsapp'), email: body('news-template-email'),
-    translationRules: translationRules(items), translatorTitle: items.find((p) => /traduttore/i.test(p.title))?.title ?? ''
+    translationRules: translationRules(items), translatorTitle: items.find((p) => p.id === TRANSLATOR_ID)?.title ?? ''
   };
   if (!data.capability) return false;
   const json = JSON.stringify(data);

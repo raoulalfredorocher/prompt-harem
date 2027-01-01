@@ -30,8 +30,10 @@ export function EditorModal({ initial, isNew, categories, allTags, onSave, onDel
   const applyJson = () => {
     try {
       const raw = JSON.parse(json) as Record<string, unknown>;
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('serve un oggetto { … }');
       const merged = normalizeTemplate(p.id, { ...p, ...raw });
-      setP({ ...merged, id: p.id, createdAt: p.createdAt, usageCount: p.usageCount, embedding: p.embedding, embeddingModel: p.embeddingModel });
+      merged.variables = syncVariables(merged.body, merged.variables);
+      setP({ ...merged, id: p.id, createdAt: p.createdAt, usageCount: p.usageCount, embedding: p.embedding, embeddingModel: p.embeddingModel, embeddingKey: p.embeddingKey });
       setJsonOpen(false);
       setJson('');
       setError('');
@@ -62,7 +64,7 @@ export function EditorModal({ initial, isNew, categories, allTags, onSave, onDel
     setSaving(true);
     setError('');
     try {
-      await onSave({ ...p, version: newVersion && !isNew ? bumpVersion(initial.version) : p.version, attachments: p.attachments.filter((a) => /^https?:\/\//.test(a.url.trim())).map((a) => ({ label: a.label.trim() || a.url.trim(), url: a.url.trim() })), title: p.title.trim(), slug: slugify(p.title), category: p.category.trim() }, { newVersion: newVersion && !isNew, note: note.trim() });
+      await onSave({ ...p, version: newVersion && !isNew && p.version === initial.version ? bumpVersion(initial.version) : p.version, variables: syncVariables(p.body, p.variables), attachments: p.attachments.filter((a) => /^https?:\/\//.test(a.url.trim())).map((a) => ({ label: a.label.trim() || a.url.trim(), url: a.url.trim() })), title: p.title.trim(), slug: slugify(p.title), category: p.category.trim() }, { newVersion: newVersion && !isNew, note: note.trim() });
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
       setSaving(false);
@@ -70,7 +72,7 @@ export function EditorModal({ initial, isNew, categories, allTags, onSave, onDel
   };
 
   return (
-    <Modal title={isNew ? 'Nuovo template' : 'Modifica template'} onClose={onClose} wide>
+    <Modal title={isNew ? 'Nuovo template' : 'Modifica template'} onClose={onClose} dirty={!saving && (p !== initial || json.trim() !== '' || tagInput.trim() !== '' || note.trim() !== '')} wide>
       <form className="editor" onSubmit={submit}>
         {!isNew && (
           <div className="editor-tools">
@@ -215,7 +217,7 @@ export function EditorModal({ initial, isNew, categories, allTags, onSave, onDel
           <section className="form-section version-box">
             <label className="check">
               <input type="checkbox" checked={newVersion} onChange={(e) => setNewVersion(e.target.checked)} />
-              Salva come nuova versione (v{bumpVersion(initial.version)}): la v{initial.version} resta nello storico
+              Salva come nuova versione (v{p.version === initial.version ? bumpVersion(initial.version) : p.version}): la v{initial.version} resta nello storico
             </label>
             {newVersion && <input className="note-input" placeholder="Nota di modifica, es. aggiunti vincoli di stile" value={note} onChange={(e) => setNote(e.target.value)} />}
           </section>
@@ -228,7 +230,7 @@ export function EditorModal({ initial, isNew, categories, allTags, onSave, onDel
             <button type="button" className="btn btn-danger-ghost" onClick={() => setConfirmDelete(true)}>Elimina</button>
           )}
           {onDelete && confirmDelete && (
-            <button type="button" className="btn btn-danger" onClick={onDelete}>Conferma eliminazione</button>
+            <button type="button" className="btn btn-danger" disabled={saving} onClick={async () => { setSaving(true); setError(''); try { await onDelete(); } catch (e) { setError(`Eliminazione non riuscita: ${e instanceof Error ? e.message : e}`); setSaving(false); } }}>Conferma eliminazione</button>
           )}
           <span className="spacer" />
           <button type="button" className="btn btn-ghost" onClick={onClose}>Annulla</button>

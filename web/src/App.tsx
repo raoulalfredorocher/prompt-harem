@@ -1,27 +1,31 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import { auth, googleProvider, isConfigured } from './firebase';
 import { saveAsNewVersion, type VersionSnapshot } from './store';
-import { HistoryModal } from './components/HistoryModal';
-import { setType, setTitle } from './store';
+import { saveEmbedding } from './store';
 import { subscribePrompts, savePrompt, deletePrompt, toggleFavorite, bumpUsage, importPrompts, newId } from './store';
 import { embedDocument, embedQuery, semanticEnabled } from './api';
 import {
   FRAMEWORKS, TYPES, applyFilters, rankByQuery, sortItems, decodeEmbedding, embeddingText, normalizeTemplate,
-  EMBEDDING_MODEL, embeddingKeyOf, needsEmbedding, bumpVersion, type Filters, type PromptTemplate, type SortKey
+  EMBEDDING_MODEL, embeddingKeyOf, needsEmbedding, bumpVersion, isJobPrompt, type Filters, type PromptTemplate, type SortKey
 } from '../../shared/core';
 import { Logo } from './components/Logo';
 import { PromptCard } from './components/PromptCard';
-import { EditorModal } from './components/EditorModal';
 import { UseModal } from './components/UseModal';
 import { Modal } from './components/Modal';
-import { Guide } from './components/Guide';
-import { News } from './components/News';
-import { ConnectorModal } from './components/ConnectorModal';
-import { getExportId, syncExport } from './mcpExport';
+import { getExportId, setExportTarget, syncExport, watchExportId } from './mcpExport';
+import { createBackup, parseBackup, restoreExtras } from './backup';
+import { clearCacheIfAsked, forgetDevice, rememberRole, rememberedRole } from './session';
 import { detectRole, type Role } from './users';
-import { AdminModal } from './components/AdminModal';
-import { downloadFeedbackXlsx, publishNewsPrompts, seedNewsCatalog } from './newsAi';
+
+// Parti non necessarie alla prima schermata: si scaricano quando servono (la PWA le mette comunque in cache).
+const EditorModal = lazy(() => import('./components/EditorModal').then((m) => ({ default: m.EditorModal })));
+const HistoryModal = lazy(() => import('./components/HistoryModal').then((m) => ({ default: m.HistoryModal })));
+const Guide = lazy(() => import('./components/Guide').then((m) => ({ default: m.Guide })));
+const News = lazy(() => import('./components/News').then((m) => ({ default: m.News })));
+const ConnectorModal = lazy(() => import('./components/ConnectorModal').then((m) => ({ default: m.ConnectorModal })));
+const AdminModal = lazy(() => import('./components/AdminModal').then((m) => ({ default: m.AdminModal })));
+const newsAi = () => import('./newsAi');
 
 function blankTemplate(): PromptTemplate {
   const now = Date.now();
@@ -45,6 +49,7 @@ export default function App() {
   const [user, setUser] = useState<User | null | undefined>(undefined);
   const [items, setItems] = useState<PromptTemplate[]>([]);
   const [loaded, setLoaded] = useState(false);
+  const [synced, setSynced] = useState(false); // catalogo confermato dal server, non dalla cache locale
   const [denied, setDenied] = useState(false);
   const [role, setRole] = useState<Role | null | undefined>(undefined);
   const [adminOpen, setAdminOpen] = useState(false);
@@ -103,7 +108,14 @@ export default function App() {
       });
       return;
     }
-    return onAuthStateChanged(auth, setUser);
+    let had = false;
+    return onAuthStateChanged(auth, async (u) => {
+      // Uscita (anche da un'altra scheda): su questo dispositivo non resta nulla del catalogo.
+      if (!u && had) return forgetDevice();
+      had = Boolean(u);
+      await clearCacheIfAsked();
+      setUser(u);
+    });
   }, [demo]);
 
   // Ruolo dell'utente collegato (admin = proprietario; editor e lettori dal pannello Admin).
@@ -115,9 +127,13 @@ export default function App() {
       for (let attempt = 0; !stop; attempt++) {
         try {
           const r = await detectRole(user.email!);
+          rememberRole(user.email!, r);
           if (!stop) setRole(r);
           return;
         } catch {
+          // Senza rete si apre la copia locale con l'ultimo ruolo verificato; la verifica continua in background.
+          const known = rememberedRole(user.email!);
+          if (!stop && known) setRole(known);
           await new Promise((res) => setTimeout(res, Math.min(15000, 1500 * (attempt + 1))));
         }
       }
@@ -130,18 +146,18 @@ export default function App() {
   // Raoul News AI 24: agente, capability e template nel catalogo, creati in automatico (solo admin, una volta per versione).
   const newsSeeded = useRef(false);
   useEffect(() => {
-    if (!loaded || demo || !isAdmin || newsSeeded.current) return;
+    if (!synced || demo || !isAdmin || newsSeeded.current) return;
     newsSeeded.current = true;
-    seedNewsCatalog(items, savePrompt, saveAsNewVersion)
+    newsAi().then((m) => m.seedNewsCatalog(items, savePrompt, saveAsNewVersion))
       .then((n) => n && notify(`Catalogo: ${n} elementi di Raoul News AI 24 aggiunti`))
       .catch((e) => { newsSeeded.current = false; notify(`Catalogo notizie non aggiornato: ${e instanceof Error ? e.message : e}`); });
-  }, [loaded, demo, isAdmin, items, notify]);
+  }, [synced, demo, isAdmin, items, notify]);
   // Il job notturno legge da qui la capability di arricchimento e le regole del Traduttore Linguistico.
   useEffect(() => {
-    if (!loaded || demo || !isAdmin) return;
-    const t = setTimeout(() => publishNewsPrompts(items).catch((e) => notify(`Prompt delle notizie non pubblicati per il job: ${e instanceof Error ? e.message : e}`)), 2000);
+    if (!synced || demo || !isAdmin) return;
+    const t = setTimeout(() => newsAi().then((m) => m.publishNewsPrompts(items)).catch((e) => notify(`Prompt delle notizie non pubblicati per il job: ${e instanceof Error ? e.message : e}`)), 2000);
     return () => clearTimeout(t);
-  }, [loaded, demo, isAdmin, items, notify]);
+  }, [synced, demo, isAdmin, items, notify]);
 
   // Connettore Claude: mantiene allineata la copia del catalogo letta dal server MCP (solo admin).
   useEffect(() => {
@@ -161,8 +177,15 @@ export default function App() {
     return () => { stop = true; };
   }, [user, demo, notify, isAdmin]);
 
+  // Id dell'export sempre aggiornato: le modifiche ai template raggiungono il connettore nella stessa scrittura, anche per gli editor.
   useEffect(() => {
-    if (!exportId || !loaded) return;
+    if (!user || demo || !canEdit) return;
+    const stop = watchExportId(isAdmin, (id) => { setExportTarget(id); if (isAdmin) setExportId(id); });
+    return () => { stop(); setExportTarget(''); };
+  }, [user, demo, canEdit, isAdmin]);
+
+  useEffect(() => {
+    if (!exportId || !synced || !isAdmin) return;
     let cancelled = false;
     const t = setTimeout(async () => {
       for (let attempt = 0; attempt < 3 && !cancelled; attempt++) {
@@ -176,7 +199,7 @@ export default function App() {
       }
     }, 1500);
     return () => { cancelled = true; clearTimeout(t); };
-  }, [exportId, items, loaded, syncTick, notify]);
+  }, [exportId, items, synced, isAdmin, syncTick, notify]);
 
   // Riallinea anche quando l'app torna in primo piano (es. dopo un import da un altro dispositivo).
   useEffect(() => {
@@ -187,27 +210,12 @@ export default function App() {
 
   useEffect(() => {
     if (!user || demo || !role) return;
-    setDenied(false);
+    setDenied(false); setSynced(false);
     return subscribePrompts(
-      (data) => {
+      (data, fromServer) => {
         setItems(data);
         setLoaded(true);
-        // Riclassificazione una tantum dei template creati prima dei nuovi tipi.
-        // Regola: prompt di sistema → system, con allegati → skill, tutto il resto → prompt.
-        // "Capability" è diventato "Tool": aggiorna una volta i titoli che iniziano con "Capability:".
-        if (role === 'admin' && data.length > 0 && !localStorage.getItem('ph-tools-v1')) {
-          localStorage.setItem('ph-tools-v1', '1');
-          for (const p of data) {
-            if (/^capability\s*:/i.test(p.title)) setTitle(p.id, p.title.replace(/^capability\s*:/i, 'Tool:')).catch(() => undefined);
-          }
-        }
-        if (role === 'admin' && !localStorage.getItem('ph-types-v3')) {
-          localStorage.setItem('ph-types-v3', '1');
-          for (const p of data) {
-            const t = /^prompt di sistema/i.test(p.title) || p.type === 'system' ? 'system' : p.attachments.length > 0 ? 'skill' : 'prompt';
-            if (p.type !== t) setType(p.id, t).catch(() => undefined);
-          }
-        }
+        if (fromServer) setSynced(true);
       },
       (e) => {
         if (e.code === 'permission-denied') setDenied(true);
@@ -220,7 +228,7 @@ export default function App() {
   // Embedding decodificati una volta sola per documento.
   const decoded = useMemo(() => {
     const m = new Map<string, Float32Array>();
-    for (const p of items) if (p.embedding) m.set(p.id, decodeEmbedding(p.embedding));
+    for (const p of items) if (p.embedding) try { m.set(p.id, decodeEmbedding(p.embedding)); } catch { /* indice corrotto: si ignora */ }
     return m;
   }, [items]);
 
@@ -229,6 +237,7 @@ export default function App() {
     const q = debouncedQuery.trim();
     if (!q || !semanticEnabled || q.length < 3) {
       setQueryVec(undefined);
+      setSearching(false);
       return;
     }
     let cancelled = false;
@@ -255,14 +264,15 @@ export default function App() {
     return [...count.entries()].sort((a, b) => b[1] - a[1]).map(([t]) => t);
   }, [items]);
 
+  const shownQuery = useDeferredValue(query); // la casella risponde subito, l'elenco segue appena il browser è libero
   const visible = useMemo(() => {
     const filtered = applyFilters(items, filters);
-    if (query.trim()) {
-      const ranked = rankByQuery(filtered, query, queryVec, decoded).map((r) => r.item);
+    if (shownQuery.trim()) {
+      const ranked = rankByQuery(filtered, shownQuery, queryVec, decoded).map((r) => r.item);
       return sort === 'relevance' ? ranked : sortItems(ranked, sort);
     }
     return sortItems(filtered, sort === 'relevance' ? 'recent' : sort);
-  }, [items, filters, query, queryVec, decoded, sort]);
+  }, [items, filters, shownQuery, queryVec, decoded, sort]);
 
   // Indicizzazione automatica (solo admin, che possiede la chiave Gemini): ogni elemento nuovo,
   // importato, creato dalla sezione notizie o modificato viene indicizzato da solo, senza pulsanti.
@@ -280,7 +290,7 @@ export default function App() {
       for (const p of todo) {
         try {
           const embedding = await embedDocument(embeddingText(p));
-          await savePrompt({ ...p, embedding, embeddingModel: EMBEDDING_MODEL, embeddingKey: embeddingKeyOf(p) });
+          await saveEmbedding(p.id, { embedding, embeddingModel: EMBEDDING_MODEL, embeddingKey: embeddingKeyOf(p) });
         } catch {
           failedAt.current = Date.now(); // limite Gemini o rete: si riprova tra 5 minuti
           break;
@@ -294,7 +304,7 @@ export default function App() {
   const activeFilterCount = [filters.category, filters.framework, filters.status, filters.favoritesOnly].filter(Boolean).length + (filters.tags?.length ?? 0);
 
   const copy = async (text: string, p?: PromptTemplate) => {
-    await navigator.clipboard.writeText(text);
+    try { await navigator.clipboard.writeText(text); } catch { notify('Copia non riuscita: il browser non ha dato accesso agli appunti'); return; }
     if (p) bumpUsage(p.id).catch(() => undefined);
     notify('Prompt copiato negli appunti');
   };
@@ -328,37 +338,36 @@ export default function App() {
       notify(`Salvata la v${next.version}`);
       return;
     }
-    const next: PromptTemplate = { ...p, updatedAt: Date.now() };
-    if (semanticEnabled) {
-      try {
-        next.embedding = await embedDocument(embeddingText(next));
-        next.embeddingModel = EMBEDDING_MODEL;
-      } catch {
-        notify('Salvato senza indice semantico: riprova dal menu più tardi');
-      }
-    }
+    const next = await withEmbedding({ ...p, updatedAt: Date.now() }); // se l'indice non riesce, lo riprova da sola l'indicizzazione automatica
     await savePrompt(next);
     setEditing(null);
     notify(editing?.isNew ? 'Template creato' : 'Template aggiornato');
   };
 
-  const exportJson = () => {
+  const exportJson = async () => {
     setMenuOpen(false);
-    const data = items.map(({ embedding: _e, embeddingModel: _m, ...rest }) => rest);
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `prompt-harem-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(a.href);
+    try {
+      const data = await createBackup(items, isAdmin);
+      const a = document.createElement('a');
+      const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+      a.href = url;
+      a.download = `prompt-harem-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    } catch (e) {
+      notify(`Backup non riuscito: ${e instanceof Error ? e.message : e}`);
+    }
   };
 
   const importJson = async (file: File) => {
     try {
-      const raw = JSON.parse(await file.text()) as Record<string, unknown>[];
-      if (!Array.isArray(raw)) throw new Error('Il file deve contenere un elenco di template');
-      const list = raw.map((r) => normalizeTemplate(typeof r.id === 'string' && r.id ? r.id : newId(), r));
-      await importPrompts(list);
+      const b = parseBackup(await file.text());
+      const list = b.templates.map((r) => normalizeTemplate(typeof r.id === 'string' && r.id ? r.id : newId(), { ...r, embedding: undefined }));
+      const known = new Set(items.map((p) => p.id));
+      const over = list.filter((p) => known.has(p.id)).length;
+      if (!confirm(`Importare ${list.length} template?${over ? ` ${over} ${over === 1 ? 'esiste già e verrà sostituito' : 'esistono già e verranno sostituiti'}: la versione attuale resta nello storico.` : ''}`)) return;
+      await importPrompts(list, items);
+      await restoreExtras(b, isAdmin);
       notify(`Importati ${list.length} template`);
     } catch (e) {
       notify(`Importazione non riuscita: ${e instanceof Error ? e.message : e}`);
@@ -381,27 +390,25 @@ export default function App() {
     }
     setJsonBusy(true);
     try {
+      const known = [...items]; // aggiornato a ogni salvataggio: due elementi con lo stesso titolo nello stesso JSON non creano doppioni
+      const remember = (p: PromptTemplate) => { const i = known.findIndex((x) => x.id === p.id); if (i < 0) known.push(p); else known[i] = p; };
       for (const r of list) {
         const now = Date.now();
-        const existing = items.find((x) => x.id === r.id || x.title.trim().toLowerCase() === String(r.title).trim().toLowerCase());
+        const existing = known.find((x) => x.id === r.id || x.title.trim().toLowerCase() === String(r.title).trim().toLowerCase());
         if (existing) {
           const merged = normalizeTemplate(existing.id, { ...existing, ...r, embedding: undefined });
           const next = await withEmbedding({ ...merged, id: existing.id, createdAt: existing.createdAt, usageCount: existing.usageCount, version: typeof r.version === 'string' && r.version !== existing.version ? r.version : bumpVersion(existing.version), updatedAt: now });
           await saveAsNewVersion(existing, next, String(r.versionNote ?? 'Aggiornato da JSON'));
+          remember(next);
           continue;
         }
-        const p = normalizeTemplate(newId(), { ...r, createdAt: now, updatedAt: now });
-        try {
-          p.embedding = await embedDocument(embeddingText(p));
-          p.embeddingModel = EMBEDDING_MODEL;
-        } catch {
-          // senza indice semantico: si potrà indicizzare dal menu
-        }
+        const p = await withEmbedding(normalizeTemplate(newId(), { ...r, embedding: undefined, usageCount: 0, createdAt: now, updatedAt: now }));
         await savePrompt(p);
+        remember(p);
       }
       setJsonOpen(false);
       setJsonText('');
-      notify(list.length === 1 ? 'Template creato' : `Creati ${list.length} template`);
+      notify(list.length === 1 ? 'Template salvato' : `Salvati ${list.length} template`);
     } catch (e) {
       setJsonError(`Salvataggio non riuscito: ${e instanceof Error ? e.message : e}`);
     } finally {
@@ -413,6 +420,23 @@ export default function App() {
     const tags = filters.tags ?? [];
     setFilters({ ...filters, tags: tags.includes(t) ? tags.filter((x) => x !== t) : [...tags, t] });
   };
+
+  // L'elenco si ricostruisce solo se cambiano le card, non a ogni tasto, messaggio o menu aperto.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const cards = useMemo(() => visible.map((p) => (
+                <PromptCard
+                  key={p.id}
+                  p={p}
+                  onUse={() => setUsing(p)}
+                  onEdit={() => setEditing({ p, isNew: false })}
+                  onCopy={() => copy(p.body, p)}
+                  onFavorite={() => toggleFavorite(p)}
+                  onTag={toggleTag}
+                  onHistory={() => setHistory(p)}
+                  readOnly={!canEdit}
+                  locked={!isAdmin && isJobPrompt(p.id)}
+                />
+              )), [visible, canEdit, isAdmin, filters]);
 
   if (!isConfigured && !demo) {
     return (
@@ -482,17 +506,18 @@ export default function App() {
                 <span className="menu-user">{user.email}</span>
                 {isAdmin && <button role="menuitem" onClick={() => { setMenuOpen(false); setAdminOpen(true); }}>Admin</button>}
                 {isAdmin && <button role="menuitem" onClick={() => { setMenuOpen(false); setConnectorOpen(true); }}>Connettore Claude</button>}
-                {isAdmin && !demo && <button role="menuitem" onClick={async () => { setMenuOpen(false); try { notify(`Scaricati ${await downloadFeedbackXlsx()} feedback in Excel`); } catch { notify('Esportazione dei feedback non riuscita'); } }}>Esporta feedback (Excel)</button>}
+                {isAdmin && !demo && <button role="menuitem" onClick={async () => { setMenuOpen(false); try { notify(`Scaricati ${await (await newsAi()).downloadFeedbackXlsx()} feedback in Excel`); } catch { notify('Esportazione dei feedback non riuscita'); } }}>Esporta feedback (Excel)</button>}
                 <button role="menuitem" onClick={exportJson}>Esporta backup JSON</button>
                 {canEdit && <button role="menuitem" onClick={() => { setMenuOpen(false); fileRef.current?.click(); }}>Importa da JSON</button>}
-                <button role="menuitem" onClick={() => signOut(auth)}>Esci</button>
+                <button role="menuitem" onClick={() => { if (navigator.onLine || confirm('Sei senza rete: le modifiche non ancora inviate andranno perse. Uscire?')) signOut(auth); }}>Esci</button>
               </div>
             )}
-            <input ref={fileRef} type="file" accept="application/json" hidden onChange={(e) => e.target.files?.[0] && importJson(e.target.files[0])} />
+            <input ref={fileRef} type="file" accept="application/json" hidden aria-label="File JSON da importare" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) importJson(f); }} />
           </div>
         </div>
       </header>
 
+      <Suspense fallback={<p className="empty">Caricamento…</p>}>
       {view === 'news' ? <News live={!demo} canEdit={canEdit} canDelete={isAdmin} notify={notify} items={items} /> : view === 'guide' ? <Guide items={items} onOpen={setUsing} /> : <>
       <h1 className="guide-title catalog-title">Catalogo</h1>
       <section className="search-hero">
@@ -552,8 +577,8 @@ export default function App() {
         ) : items.length === 0 ? (
           <div className="empty">
             <h2>Il catalogo è vuoto</h2>
-            <p>Salva il primo prompt che usi spesso: da qui in poi lo ritrovi descrivendo il compito.</p>
-            <button className="btn btn-primary" onClick={() => setEditing({ p: blankTemplate(), isNew: true })}>Crea il primo template</button>
+            {canEdit && <p>Salva il primo prompt che usi spesso: da qui in poi lo ritrovi descrivendo il compito.</p>}
+            {canEdit && <button className="btn btn-primary" onClick={() => setEditing({ p: blankTemplate(), isNew: true })}>Crea il primo template</button>}
           </div>
         ) : visible.length === 0 ? (
           <div className="empty">
@@ -562,27 +587,17 @@ export default function App() {
           </div>
         ) : (
           <>
-            <p className="result-count">{visible.length} {visible.length === 1 ? 'template' : 'template'}{query.trim() && queryVec ? ', ordinati per significato' : ''}</p>
+            <p className="result-count">{visible.length} template{query.trim() && queryVec ? ', ordinati per significato' : ''}</p>
             <div className="grid">
-              {visible.map((p) => (
-                <PromptCard
-                  key={p.id}
-                  p={p}
-                  onUse={() => setUsing(p)}
-                  onEdit={() => setEditing({ p, isNew: false })}
-                  onCopy={() => copy(p.body, p)}
-                  onFavorite={() => toggleFavorite(p)}
-                  onTag={toggleTag}
-                  onHistory={() => setHistory(p)}
-                  readOnly={!canEdit}
-                />
-              ))}
+              {cards}
             </div>
           </>
         )}
       </main>
       </>}
+      </Suspense>
 
+      <Suspense fallback={null}>
       {editing && (
         <EditorModal
           initial={editing.p}
@@ -605,7 +620,7 @@ export default function App() {
         />
       )}
       {jsonOpen && (
-        <Modal title="Nuovo template da JSON" onClose={() => setJsonOpen(false)} wide>
+        <Modal title="Nuovo template da JSON" onClose={() => setJsonOpen(false)} dirty={jsonText.trim() !== ''} wide>
           <p className="field-hint">Incolla un template (oggetto) o più template (elenco). Servono almeno "title" e "body". Se esiste già un template con lo stesso titolo, diventa la sua nuova versione e quella attuale va nello storico.</p>
           <textarea className="mono json-input" rows={16} value={jsonText} onChange={(e) => setJsonText(e.target.value)} placeholder='{ "title": "…", "body": "…" }' autoFocus />
           {jsonError && <p className="error">{jsonError}</p>}
@@ -616,12 +631,13 @@ export default function App() {
           </div>
         </Modal>
       )}
-      {history && <HistoryModal p={items.find((x) => x.id === history.id) ?? history} onRestore={canEdit ? restoreVersion : undefined} onClose={() => setHistory(null)} />}
+      {history && <HistoryModal p={items.find((x) => x.id === history.id) ?? history} onRestore={canEdit && (isAdmin || !isJobPrompt(history.id)) ? restoreVersion : undefined} onClose={() => setHistory(null)} />}
       {using && <UseModal p={using} onClose={() => setUsing(null)} onCopied={(text) => { copy(text, using); setUsing(null); }} onOpened={(_text, prefilled) => {
         bumpUsage(using.id).catch(() => undefined);
-        notify(prefilled ? 'Prompt aperto in Claude (copiato anche negli appunti)' : 'Prompt lungo: incolla in Claude con Cmd+V');
+        notify(prefilled ? 'Prompt aperto in Claude (copiato anche negli appunti)' : `Prompt lungo: incolla in Claude con ${/Mac|iPhone|iPad/.test(navigator.userAgent) ? 'Cmd+V' : 'Ctrl+V'}`);
         setUsing(null);
       }} />}
+      </Suspense>
       {toast && <div className="toast" role="status">{toast}</div>}
     </div>
   );

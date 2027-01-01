@@ -25,7 +25,8 @@ export function summary(p: PromptTemplate) {
 export async function search(src: Source, params: SearchParams) {
   const all = await listPrompts(src);
   const filtered = applyFilters(all, params);
-  const limit = Math.min(Math.max(params.limit ?? 20, 1), 100);
+  const asked = Math.trunc(Number(params.limit ?? 20));
+  const limit = Math.min(Math.max(Number.isFinite(asked) ? asked : 20, 1), 100);
   const q = params.query?.trim();
   const list = q ? rankByQuery(filtered, q).map((r) => r.item) : sortItems(filtered, 'recent');
   return { results: list.slice(0, limit).map(summary) };
@@ -34,7 +35,10 @@ export async function search(src: Source, params: SearchParams) {
 /** Trova per id o per nome (slug), come lo espone MCP. */
 export async function findPrompt(src: Source, ref: string): Promise<PromptTemplate | undefined> {
   const all = await listPrompts(src);
-  return all.find((p) => p.id === ref) ?? all.find((p) => p.slug === ref) ?? all.find((p) => mcpNames(all).get(p.id) === ref);
+  const direct = all.find((p) => p.id === ref) ?? all.find((p) => p.slug === ref);
+  if (direct) return direct;
+  const names = mcpNames(all);
+  return all.find((p) => names.get(p.id) === ref);
 }
 
 /** Nomi univoci per MCP: slug, con suffisso dell'id se due titoli coincidono. */
@@ -50,10 +54,11 @@ export function render(p: PromptTemplate, values: Record<string, string> = {}) {
 
 export async function facets(src: Source) {
   const all = await listPrompts(src);
+  const names = mcpNames(all);
   const uniq = (xs: string[]) => [...new Set(xs.filter(Boolean))].sort();
   return {
     total: all.length,
-    templates: all.map((p) => ({ name: p.slug, title: p.title, description: p.description, type: p.type })),
+    templates: all.map((p) => ({ id: p.id, name: names.get(p.id)!, title: p.title, description: p.description, type: p.type })),
     types: uniq(all.map((p) => p.type)),
     categories: uniq(all.map((p) => p.category)),
     frameworks: uniq(all.map((p) => p.framework)),

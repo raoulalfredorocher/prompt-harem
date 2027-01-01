@@ -10,6 +10,8 @@ import { sendToCabin } from '../social';
 import SELECTION from '../../../news/selection.json';
 
 const PICK = new Map(SELECTION.sources.map((x) => [x.n, x]));
+/** Gli account X si leggono con Apify: non hanno un feed. */
+const isX = (cells: string[]) => /^X \/ Twitter/.test(cells[1] ?? '') && /x\.com\/[A-Za-z0-9_]+/.test(cells[4] ?? '');
 const STATIC: SourceRow[] = SOURCES.map((cells, i) => ({ id: `static-${i}`, order: i + 1, cells, collect: PICK.has(i + 1), feeds: PICK.get(i + 1)?.feeds ?? [] }));
 
 function Linked({ text }: { text: string }) {
@@ -79,13 +81,13 @@ export function News({ live, canEdit, canDelete, notify, items }: { live: boolea
                 <tbody>{shown.map((r) => (
                   <tr key={r.id} className={r.collect ? 'row-active' : undefined}>
                     <td className="collect-cell">
-                      <input type="checkbox" checked={!!r.collect} disabled={!live || !canEdit || (!r.collect && !r.feeds?.length)} onChange={() => toggle(r)}
-                        title={!r.collect && !r.feeds?.length ? 'Aggiungi prima un feed RSS/Atom (✎)' : r.collect ? 'Escludi dalla raccolta' : 'Attiva per la raccolta'} aria-label={`Raccolta: ${r.cells[2]}`} />
+                      <input type="checkbox" checked={!!r.collect} disabled={!live || !canEdit || (!r.collect && !r.feeds?.length && !isX(r.cells))} onChange={() => toggle(r)}
+                        title={!r.collect && !r.feeds?.length && !isX(r.cells) ? 'Aggiungi prima un feed RSS/Atom (✎)' : r.collect ? 'Escludi dalla raccolta' : 'Attiva per la raccolta'} aria-label={`Raccolta: ${r.cells[2]}`} />
                     </td>
                     {r.cells.map((c, j) => <td key={j}>{j === 4 ? <Linked text={c} /> : j === 2 ? <strong>{c}</strong> : c}</td>)}
                     {live && canEdit && <td className="row-actions">
-                      <button className="icon-btn" onClick={() => setEditing({ ...r, cells: [...r.cells] })} aria-label="Modifica">✎</button>
-                      {canDelete && <button className="icon-btn" onClick={() => remove(r)} aria-label="Elimina">🗑</button>}
+                      <button className="icon-btn" onClick={() => setEditing({ ...r, cells: [...r.cells] })} aria-label={`Modifica ${r.cells[2]}`}>✎</button>
+                      {canDelete && <button className="icon-btn" onClick={() => remove(r)} aria-label={`Elimina ${r.cells[2]}`}>🗑</button>}
                     </td>}
                   </tr>
                 ))}</tbody>
@@ -120,7 +122,7 @@ export function News({ live, canEdit, canDelete, notify, items }: { live: boolea
           <div className="modal-actions">
             <span className="spacer" />
             <button className="btn btn-ghost" onClick={() => setEditing(null)}>Annulla</button>
-            <button className="btn btn-primary" disabled={!editing.cells[2].trim() || (!!editing.collect && !(editing.feeds ?? []).some((u) => /^https?:\/\//.test(u.trim())))} onClick={save}>Salva</button>
+            <button className="btn btn-primary" disabled={!editing.cells[2].trim() || (!!editing.collect && !isX(editing.cells) && !(editing.feeds ?? []).some((u) => /^https?:\/\//.test(u.trim())))} onClick={save}>Salva</button>
           </div>
         </Modal>
       )}

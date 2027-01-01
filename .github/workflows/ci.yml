@@ -1,0 +1,46 @@
+# Controlli su ogni pull request: test, tipi e build dell'app, test del Worker, regole Firestore sull'emulatore.
+name: Controlli
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts && npm test && npm run build
+        working-directory: web
+      - run: for f in news/*.mjs; do node --check "$f"; done
+  worker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts && npm run typecheck && npm test && npx wrangler deploy --dry-run
+        working-directory: worker
+  regole:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      # L'emulatore Firestore richiede Java 21, già presente sul runner.
+      - run: export PATH="$JAVA_HOME_21_X64/bin:$PATH" && npm ci --ignore-scripts && npm test
+        working-directory: rules-test

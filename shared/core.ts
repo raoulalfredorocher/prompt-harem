@@ -53,7 +53,7 @@ export const EMBEDDING_DIM = 768;
 
 // ---------- Variabili {{nome}} ----------
 
-const VAR_RE = /\{\{\s*([a-zA-Z_][\w.-]*)\s*\}\}/g;
+const VAR_RE = /\{\{\s*([\p{L}_][\p{L}\p{M}\p{N}_.-]*)\s*\}\}/gu;
 
 export function extractVariableNames(body: string): string[] {
   const names = new Set<string>();
@@ -75,7 +75,7 @@ export function renderPrompt(
   const missing = new Set<string>();
   const text = tpl.body.replace(VAR_RE, (whole, name: string) => {
     const v = values[name];
-    if (v !== undefined && v !== '') return v;
+    if (v !== undefined && v !== null && v !== '') return String(v);
     const d = defaults.get(name);
     if (d) return d;
     missing.add(name);
@@ -131,13 +131,6 @@ function toBase64(bytes: Uint8Array): string {
   return btoa(s);
 }
 
-function fromBase64(b64: string): Uint8Array {
-  const s = atob(b64);
-  const out = new Uint8Array(s.length);
-  for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
-  return out;
-}
-
 /** Normalizza e quantizza in int8 (768 byte, ~1 KB in base64): riduce letture e CPU. */
 export function encodeEmbedding(v: ArrayLike<number>): string {
   const n = normalize(v);
@@ -147,8 +140,13 @@ export function encodeEmbedding(v: ArrayLike<number>): string {
 }
 
 export function decodeEmbedding(b64: string): Float32Array {
-  const q = new Int8Array(fromBase64(b64).buffer);
-  return normalize(Array.from(q));
+  const s = atob(b64);
+  const out = new Float32Array(s.length);
+  let n = 0;
+  for (let i = 0; i < s.length; i++) { const v = (s.charCodeAt(i) << 24) >> 24; out[i] = v; n += v * v; }
+  n = Math.sqrt(n) || 1;
+  for (let i = 0; i < out.length; i++) out[i] = out[i] / n;
+  return out;
 }
 
 export function cosine(a: Float32Array, b: Float32Array): number {
@@ -301,14 +299,14 @@ export function normalizeTemplate(id: string, d: Record<string, unknown>): Promp
     category: str('category'),
     tags: Array.isArray(d.tags) ? (d.tags as unknown[]).map(String) : [],
     variables: Array.isArray(d.variables)
-      ? (d.variables as Record<string, unknown>[]).map((v) => ({
+      ? (d.variables as Record<string, unknown>[]).filter((v) => v && typeof v === 'object').map((v) => ({
           name: String(v.name ?? ''),
           description: String(v.description ?? ''),
           default: String(v.default ?? '')
         }))
       : [],
     attachments: Array.isArray(d.attachments)
-      ? (d.attachments as Record<string, unknown>[])
+      ? (d.attachments as Record<string, unknown>[]).filter((a) => a && typeof a === 'object')
           .map((a) => ({ label: String(a.label ?? a.url ?? ''), url: String(a.url ?? '') }))
           .filter((a) => /^https?:\/\//.test(a.url))
       : [],
@@ -338,3 +336,8 @@ export function embeddingKeyOf(p: Pick<PromptTemplate, 'title' | 'description' |
 
 /** Vero se l'elemento non ha indice o il testo è cambiato dall'ultima indicizzazione. */
 export const needsEmbedding = (p: PromptTemplate) => !p.embedding || p.embeddingModel !== EMBEDDING_MODEL || p.embeddingKey !== embeddingKeyOf(p);
+
+/** Scheda "Traduttore Linguistico", scelta per id: un altro template con un titolo simile non può finire nei prompt del job. */
+export const TRANSLATOR_ID = 'wqRZSlk8ccocPCIrgUAW';
+/** Prompt che il job delle notizie esegue: li modifica solo l'admin (stessa regola in firestore.rules). */
+export const isJobPrompt = (id: string) => id.startsWith('news-') || id === TRANSLATOR_ID;

@@ -12,17 +12,6 @@ export interface Framework {
   scenario?: string;
 }
 
-export const RULES: { title: string; text: string }[] = [
-  { title: 'Sii specifico', text: 'Scrivi cosa vuoi, per chi e con quali limiti. "Riassumi" è vago; "riassumi in 5 punti per un CTO" è un compito.' },
-  { title: 'Dai contesto', text: 'Spiega lo scopo e il perché delle regole: il modello generalizza meglio quando capisce il motivo.' },
-  { title: 'Separa istruzioni e dati', text: 'Racchiudi documenti e input tra tag XML (<documento>…</documento>). Riduci ambiguità e rischio di prompt injection.' },
-  { title: 'Definisci il formato', text: 'Indica struttura, lunghezza e stile della risposta: elenco, tabella, JSON con schema, numero di parole.' },
-  { title: 'Mostra esempi', text: 'Uno o tre esempi input → output valgono più di molte spiegazioni. Variali per evitare che il modello copi un solo schema.' },
-  { title: 'Preferisci il "fai" al "non fare"', text: '"Scrivi in prosa scorrevole" funziona meglio di "non usare elenchi". Usa i divieti solo per i vincoli rigidi.' },
-  { title: 'Lascia spazio al ragionamento', text: 'Per problemi complessi chiedi di ragionare prima di rispondere, o usa il thinking del modello.' },
-  { title: 'Itera e misura', text: 'Un prompt è codice: versionalo, provalo su casi reali e cambia una cosa alla volta.' }
-];
-
 export const FRAMEWORKS_GUIDE: Framework[] = [
   {
     id: 'RTF', name: 'RTF', full: 'Role, Task, Format',

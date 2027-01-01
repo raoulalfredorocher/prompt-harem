@@ -1,5 +1,5 @@
 // Server MCP remoto (trasporto Streamable HTTP, risposte JSON, senza sessione).
-import { listPrompts } from './firestore';
+import { listPrompts, NotFound } from './firestore';
 import { facets, findPrompt, fuzzyFind, mcpNames, render, search, summary } from './catalog';
 import type { Source } from './env';
 
@@ -163,7 +163,7 @@ async function handle(env: Source, req: RpcRequest): Promise<unknown> {
           const tpl = await findPrompt(env, String(args.name ?? ''));
           if (!tpl) return ok(req.id, text(`Template non trovato: ${args.name}`, true));
           const r = render(tpl, (args.variables as Record<string, string>) ?? {});
-              const out = { ...summary(tpl), prompt: r.text, missingVariables: r.missing };
+          const out = { ...summary(tpl), prompt: r.text, missingVariables: r.missing };
           const note = r.missing.length ? `\n\n[Variabili ancora senza valore: ${r.missing.join(', ')}. Chiedile all'utente prima di proseguire.]` : '';
           const guide = "\n\n[Passo 3: mostra all'utente il prompt qui sopra PER INTERO in un blocco di codice e chiedi se vuole modificarlo o eseguirlo. Non eseguirlo prima della conferma.]";
           return ok(req.id, { ...text(r.text + note + guide), structuredContent: { ...out, next: guide.trim() } });
@@ -174,6 +174,7 @@ async function handle(env: Source, req: RpcRequest): Promise<unknown> {
         }
         return fail(req.id, -32602, `Tool sconosciuto: ${p.name}`);
       } catch (e) {
+        if (e instanceof NotFound) throw e; // link revocato: 401 come prompts/list
         return ok(req.id, text(`Errore: ${e instanceof Error ? e.message : e}`, true));
       }
     }
@@ -193,8 +194,10 @@ export async function handleMcp(request: Request, env: Source): Promise<Response
     return Response.json(fail(null, -32700, 'JSON non valido'), { status: 400 });
   }
   const batch = Array.isArray(body) ? body : [body];
+  if (!batch.length || batch.length > 20) return Response.json(fail(null, -32600, 'Richiesta non valida'), { status: 400 });
   const responses: unknown[] = [];
   for (const msg of batch) {
+    if (!msg || typeof msg !== 'object') { responses.push(fail(null, -32600, 'Richiesta non valida')); continue; }
     if (msg.id === undefined || msg.id === null) continue; // notifiche (es. notifications/initialized): nessuna risposta
     responses.push(await handle(env, msg));
   }

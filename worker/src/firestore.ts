@@ -26,7 +26,7 @@ function fromFields(fields: Record<string, FsValue>): Record<string, unknown> {
 const base = (s: Source) =>
   `https://firestore.googleapis.com/v1/projects/${s.env.FIREBASE_PROJECT_ID}/databases/(default)/documents/exports/${encodeURIComponent(s.eid)}`;
 
-const cache = new Map<string, { at: number; items: PromptTemplate[] }>();
+const cache = new Map<string, { at: number; rev: string; items: PromptTemplate[] }>();
 const TTL_MS = 30_000;
 
 export class NotFound extends Error {}
@@ -35,10 +35,13 @@ export class NotFound extends Error {}
 export async function listPrompts(s: Source): Promise<PromptTemplate[]> {
   const hit = cache.get(s.eid);
   if (hit && Date.now() - hit.at < TTL_MS) return hit.items;
-  if (!/^[A-Za-z0-9_-]{20,}$/.test(s.eid)) throw new NotFound();
+  if (!/^[A-Za-z0-9_-]{32,128}$/.test(s.eid)) throw new NotFound();
   const head = await fetch(base(s));
   if (head.status === 404 || head.status === 403) throw new NotFound();
   if (!head.ok) throw new Error(`Firestore: ${head.status}`);
+  // Il documento dell'export viene riscritto a ogni modifica del catalogo: se non è cambiato, gli elementi in memoria valgono ancora.
+  const rev = ((await head.json()) as { updateTime?: string }).updateTime ?? '';
+  if (hit && rev && hit.rev === rev) { hit.at = Date.now(); return hit.items; }
   const items: PromptTemplate[] = [];
   let pageToken = '';
   do {
@@ -51,6 +54,6 @@ export async function listPrompts(s: Source): Promise<PromptTemplate[]> {
     for (const d of data.documents ?? []) items.push(normalizeTemplate(d.name.split('/').pop()!, fromFields(d.fields ?? {})));
     pageToken = data.nextPageToken ?? '';
   } while (pageToken);
-  cache.set(s.eid, { at: Date.now(), items });
+  cache.set(s.eid, { at: Date.now(), rev, items });
   return items;
 }

@@ -1,5 +1,5 @@
-# Pubblica l'app su Firebase Hosting a ogni push su main.
-# Richiede il secret FIREBASE_SERVICE_ACCOUNT_PROMPT_HAREM.
+# Pubblica l'app su Firebase Hosting a ogni push su main, se esiste il secret FIREBASE_SERVICE_ACCOUNT_PROMPT_HAREM.
+# Senza il secret i controlli girano lo stesso e la pubblicazione si salta: si fa a mano, come spiegato nel README.
 name: Firebase Hosting
 
 concurrency:
@@ -13,21 +13,55 @@ on:
 
 permissions:
   contents: read
-  checks: write
 
 jobs:
-  deploy:
+  build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: web/package-lock.json
-      - run: npm ci && npm test && npm run build
+      - run: npm ci --ignore-scripts && npm test && npm run build
         working-directory: web
-      - uses: FirebaseExtended/action-hosting-deploy@v0
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: app
+          path: web/dist
+  deploy:
+    # Passo separato: il secret non è mai nella stessa macchina in cui girano le dipendenze npm del progetto.
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: write
+    steps:
+      - name: Verifica secret
+        id: sec
+        run: |
+          if [ -z "$SA" ]; then
+            echo "::notice::Secret FIREBASE_SERVICE_ACCOUNT_PROMPT_HAREM assente: pubblicazione saltata, si fa a mano (README)."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_PROMPT_HAREM }}
+      - if: steps.sec.outputs.ok == 'true'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - if: steps.sec.outputs.ok == 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: app
+          path: web/dist
+      - if: steps.sec.outputs.ok == 'true'
+        uses: FirebaseExtended/action-hosting-deploy@e2eda2e106cfa35cdbcf4ac9ddaf6c4756df2c8c # v0.10.0
         with:
           repoToken: ${{ secrets.GITHUB_TOKEN }}
           firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_PROMPT_HAREM }}

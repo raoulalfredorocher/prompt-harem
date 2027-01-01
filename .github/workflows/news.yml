@@ -1,11 +1,12 @@
 # Raoul News AI 24: raccolta giornaliera delle notizie AI dai feed RSS/Atom delle fonti attive.
-# Gira tre volte al giorno: 04:30, 11:30 e 17:30 UTC (05:30, 12:30 e 18:30 in Italia con l'ora solare).
-# Il giro delle 04:30 (23:30 a New York, giornata USA chiusa) è l'unico che usa Apify.
+# Gira quattro volte al giorno: 03:20, 05:20, 11:30 e 17:30 UTC (04:20, 06:20, 12:30 e 18:30 in Italia con l'ora solare).
+# Il giro delle 03:20 (22:20 a New York) è l'unico che usa Apify.
 # Salva news.json sul branch news-data, che l'app legge da raw.githubusercontent.com.
 # Secret facoltativo APIFY_TOKEN: aggiunge gli account X via Apify, con tetto di spesa mensile (news/selection.json).
 # Secret GEMINI_API_KEY: traduce e classifica in italiano (news/enrich.mjs); le notizie rimaste in attesa
 # per i limiti del piano gratuito di Gemini si riprendono al giro successivo. Riserva finale: Workers AI di Cloudflare
-# (secret CLOUDFLARE_API_TOKEN, piano gratuito) se tutti i modelli Gemini falliscono.
+# (piano gratuito) se tutti i modelli Gemini falliscono: secret WORKERS_AI_TOKEN, con il solo permesso Workers AI;
+# finché non esiste si usa CLOUDFLARE_API_TOKEN.
 name: Raccolta notizie
 
 on:
@@ -13,6 +14,8 @@ on:
   # Il cron di GitHub resta solo come riserva serale, perché GitHub ritarda o salta i giri quando è carico.
   schedule:
     - cron: '45 18 * * *'
+    # Riserva del mattino: se il Worker non ha avviato il giro delle 05:20 UTC (token scaduto), le notizie arrivano lo stesso.
+    - cron: '40 5 * * *'
   workflow_dispatch:
     inputs:
       apify:
@@ -33,29 +36,52 @@ permissions:
 jobs:
   collect:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - run: echo "JOB_END=$(( ($(date +%s) + 31 * 60) * 1000 ))" >> "$GITHUB_ENV" # restano 14 minuti per chiudere e pubblicare
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
       - name: Archivio precedente
         run: |
-          mkdir data
-          git fetch --depth=1 origin news-data 2>/dev/null && git show FETCH_HEAD:news.json > data/news.json || echo "Primo giro: archivio vuoto"
+          mkdir -p data
+          # Solo l'assenza certa del branch vale come primo giro: un errore di rete ferma il giro, non azzera l'archivio.
+          REF=$(git ls-remote --heads origin news-data)
+          if [ -z "$REF" ]; then echo "Primo giro: archivio vuoto"; exit 0; fi
+          git fetch --depth=1 origin news-data
+          git show FETCH_HEAD:news.json > data/news.json
+      - name: Serve la riserva del mattino?
+        id: serve
+        # Il cron delle 05:40 lavora solo se il giro delle 05:20 non c'è stato o non ha prodotto notizie per oggi.
+        run: |
+          OK=true
+          if [ "$CRON" = "40 5 * * *" ] && [ -s data/news.json ]; then
+            OK=$(node -e "const d=require('./data/news.json');const t=new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Rome'});const from=new Date();from.setUTCHours(5,0,0,0);console.log(!(Date.parse(d.updatedAt)>=from&&(d.picks?.[t]??[]).length))")
+          fi
+          echo "ok=$OK" >> "$GITHUB_OUTPUT"
+        env:
+          CRON: ${{ github.event.schedule }}
       - name: Raccolta
+        if: steps.serve.outputs.ok == 'true'
         run: node news/collect.mjs data/news.json
         env:
-          # Apify (account X) una volta al giorno: giro delle 04:30 UTC e avvio manuale, mai sui push.
+          # Apify (account X) una volta al giorno: giro delle 03:20 UTC e avvio manuale, mai sui push.
           APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
           APIFY: ${{ (github.event_name == 'workflow_dispatch' && inputs.apify != 'off') && 'on' || 'off' }}
       - name: Traduzione e classificazione in italiano
-        if: hashFiles('data/news.json') != ''
+        if: steps.serve.outputs.ok == 'true' && hashFiles('data/news.json') != ''
+        # Se l'arricchimento fallisce si pubblica comunque la raccolta.
+        continue-on-error: true
+        timeout-minutes: 28
         run: node news/enrich.mjs data/news.json
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.WORKERS_AI_TOKEN || secrets.CLOUDFLARE_API_TOKEN }}
       - name: Pubblica news.json
+        if: steps.serve.outputs.ok == 'true'
         working-directory: data
         run: |
           # Un solo commit sul branch news-data (sovrascritto ogni giorno): il repository non cresce.
@@ -66,16 +92,16 @@ jobs:
           git commit -qm "Notizie del $(date -u +%F)"
           git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" news-data
       - name: Avviso se la sezione di oggi è vuota
-        # Dopo il giro delle 05:20 UTC (o qualsiasi giro dopo le 06 UTC): se Raoul News AI 24 non ha notizie per oggi
+        # Dopo il giro delle 05:20 UTC (e fino alle 21 UTC: dopo la mezzanotte italiana il giorno nuovo è vuoto per forza): se Raoul News AI 24 non ha notizie per oggi
         # si apre una issue, che GitHub notifica per email al proprietario del repository.
         if: always() && hashFiles('data/news.json') != ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           N=$(node -e "const d=require('./data/news.json');const t=new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Rome'});console.log((d.picks?.[t]??[]).length)")
-          H=$(date -u +%H)
+          H=$((10#$(date -u +%H)))
           echo "Notizie in Raoul News AI 24 per oggi: $N"
-          if [ "$N" = "0" ] && [ "$H" -ge 5 ]; then
+          if [ "$N" = "0" ] && [ "$H" -ge 5 ] && [ "$H" -lt 22 ]; then
             T="Raoul News AI 24 vuota il $(TZ=Europe/Rome date +%F)"
             if ! gh api "repos/${{ github.repository }}/issues?state=open&per_page=50" --jq '.[].title' | grep -qF "$T"; then
               gh api "repos/${{ github.repository }}/issues" -f title="$T" -f body="Il giro ${{ github.run_id }} ha chiuso senza notizie per oggi. Log: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" >/dev/null

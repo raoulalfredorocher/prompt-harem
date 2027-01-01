@@ -30,6 +30,15 @@ describe('MCP', () => {
   it('rifiuta un link non valido', async () => {
     expect((await rpc('prompts/list', {}, 'b'.repeat(32))).status).toBe(401);
   });
+  it('risponde 400 a un indirizzo malformato e compila senza variabili se il corpo è null', async () => {
+    const call = (path: string, init?: RequestInit) => worker.fetch(new Request(`https://w${path}`, init), env as never);
+    expect((await call('/api/%E0%A4%A')).status).toBe(400);
+    expect((await call(`/api/${EID}/prompts/id0/render`, { method: 'POST', body: 'null' })).status).toBe(200);
+  });
+  it('rifiuta più di 20 messaggi in una richiesta', async () => {
+    const body = JSON.stringify(Array.from({ length: 21 }, (_, id) => ({ jsonrpc: '2.0', id, method: 'ping' })));
+    expect((await worker.fetch(new Request(`https://w/mcp/${EID}`, { method: 'POST', body }), env as never)).status).toBe(400);
+  });
   it('negozia la versione', async () => {
     const r = await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } });
     expect(r.body.result.protocolVersion).toBe('2025-06-18');

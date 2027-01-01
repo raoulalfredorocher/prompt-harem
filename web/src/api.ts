@@ -5,8 +5,10 @@ import { encodeEmbedding, decodeEmbedding, EMBEDDING_DIM, EMBEDDING_MODEL } from
 // La chiave Gemini non è nel codice: sta in Firestore (config/gemini), leggibile solo dal proprietario,
 // ed è limitata ai domini dell'app e alla sola Generative Language API.
 let keyPromise: Promise<string> | undefined;
-const getKey = () =>
-  (keyPromise ??= getDoc(doc(db, 'config', 'gemini')).then((s) => String(s.data()?.apiKey ?? '')).catch(() => ''));
+/** Una sola lettura per sessione; se la lettura non riesce o la chiave manca, al prossimo uso si riprova. */
+export const getKey = (): Promise<string> =>
+  (keyPromise ??= getDoc(doc(db, 'config', 'gemini')).then((s) => String(s.data()?.apiKey ?? '')).catch(() => '')
+    .then((k) => { if (!k) keyPromise = undefined; return k; }));
 
 export const semanticEnabled = true;
 

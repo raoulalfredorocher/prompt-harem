@@ -4,7 +4,7 @@ import { VitePWA } from 'vite-plugin-pwa';
 
 export default defineConfig({
   server: { fs: { allow: ['..'] } },
-  build: { chunkSizeWarningLimit: 1200 },
+  build: { chunkSizeWarningLimit: 800, rolldownOptions: { output: { codeSplitting: { groups: [{ name: 'vendor', test: /node_modules[\\/](@firebase|firebase|react|react-dom|scheduler|idb|re2js)/ }] } } } },
   plugins: [
     react(),
     VitePWA({
@@ -15,8 +15,8 @@ export default defineConfig({
         short_name: 'Prompt Harem',
         description: 'Catalogo personale di prompt, skill e capability',
         lang: 'it',
-        theme_color: '#f7f5f2',
-        background_color: '#f7f5f2',
+        theme_color: '#f4f6f3',
+        background_color: '#f4f6f3',
         display: 'standalone',
         start_url: '/',
         icons: [

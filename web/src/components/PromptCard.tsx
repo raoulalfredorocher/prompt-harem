@@ -11,9 +11,11 @@ interface Props {
   onTag: (t: string) => void;
   onHistory: () => void;
   readOnly?: boolean;
+  /** Prompt usati dal job delle notizie: li modifica solo l'admin. */
+  locked?: boolean;
 }
 
-export function PromptCard({ p, onUse, onEdit, onCopy, onFavorite, onTag, onHistory, readOnly }: Props) {
+export function PromptCard({ p, onUse, onEdit, onCopy, onFavorite, onTag, onHistory, readOnly, locked }: Props) {
   return (
     <article className={`card type-${p.type}`}>
       <div className="card-top">
@@ -32,7 +34,7 @@ export function PromptCard({ p, onUse, onEdit, onCopy, onFavorite, onTag, onHist
       </div>
       <h3 className="card-title">{p.title}</h3>
       {p.description && <p className="card-desc">{p.description}</p>}
-      <pre className="card-body">{p.body}</pre>
+      <pre className="card-body">{p.body.slice(0, 1500)}</pre>
       {p.attachments.length > 0 && (
         <div className="attachments">
           {p.attachments.map((a) => (
@@ -51,9 +53,9 @@ export function PromptCard({ p, onUse, onEdit, onCopy, onFavorite, onTag, onHist
         <span className={`status status-${p.status}`}>{p.status === 'validato' ? 'Validato' : 'Bozza'}</span>
         <button className="link-btn meta-btn" onClick={onHistory} title="Storico versioni">v{p.version}</button>
         <span className="meta">{p.usageCount} {p.usageCount === 1 ? 'utilizzo' : 'utilizzi'}</span>
-        {p.variables.length > 0 && <span className="meta">{p.variables.length} variabili</span>}
+        {p.variables.length > 0 && <span className="meta">{p.variables.length} {p.variables.length === 1 ? 'variabile' : 'variabili'}</span>}
         <span className="spacer" />
-        {!readOnly && <button className="btn btn-ghost" onClick={onEdit}>Modifica</button>}
+        {!readOnly && !locked && <button className="btn btn-ghost" onClick={onEdit}>Modifica</button>}
         <button className="btn btn-ghost" onClick={onCopy}>Copia</button>
         <button className="btn btn-primary" onClick={onUse}>Usa</button>
       </footer>

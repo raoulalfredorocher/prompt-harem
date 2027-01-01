@@ -212,14 +212,14 @@ let lastPublished = '';
 export async function publishNewsPrompts(items: PromptTemplate[]): Promise<boolean> {
   const body = (id: string) => items.find((p) => p.id === id)?.body ?? '';
   const data = {
-    capability: body('news-capability-arricchimento'), index: body('news-agente-raoul-index'), selection: body('news-agente-selezione'), whatsapp: body('news-template-whatsapp'), email: body('news-template-email'),
+    capability: body('news-capability-arricchimento'), index: body('news-agente-raoul-index'), selection: body('news-agente-selezione'), digest: body('news-agente-resoconto'), whatsapp: body('news-template-whatsapp'), email: body('news-template-email'),
     translationRules: translationRules(items), translatorTitle: items.find((p) => /traduttore/i.test(p.title))?.title ?? ''
   };
   if (!data.capability) return false;
   const json = JSON.stringify(data);
   if (json === lastPublished) return false;
   const cur = (await getDoc(doc(db, 'public', 'newsPrompts'))).data();
-  if (cur && JSON.stringify({ capability: cur.capability, index: cur.index, selection: cur.selection, whatsapp: cur.whatsapp, email: cur.email, translationRules: cur.translationRules, translatorTitle: cur.translatorTitle }) === json) { lastPublished = json; return false; }
+  if (cur && JSON.stringify({ capability: cur.capability, index: cur.index, selection: cur.selection, digest: cur.digest, whatsapp: cur.whatsapp, email: cur.email, translationRules: cur.translationRules, translatorTitle: cur.translatorTitle }) === json) { lastPublished = json; return false; }
   await setDoc(doc(db, 'public', 'newsPrompts'), { ...data, updatedAt: Date.now() });
   lastPublished = json;
   return true;

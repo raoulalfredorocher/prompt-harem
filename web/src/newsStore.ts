@@ -45,7 +45,9 @@ export const deleteSource = (id: string) => deleteDoc(doc(col, id));
 
 /* ---------- notizie raccolte dal job giornaliero ---------- */
 export interface NewsItem { id: string; title: string; url: string; source: string; sourceId: string; category: string; market: string; date: string; excerpt: string; image: string; lang?: string; readMin?: number | null; cluster?: string; event?: string; coverage?: number; kwCategories?: string[]; index?: number; inDash?: boolean; ai?: import('./newsAi').NewsAi }
-export interface NewsFile { picks?: Record<string, string[]>; updatedAt: string; sources: number; added: number; items: NewsItem[]; enrichment?: { at: string; done: number; pending: number; error: string }; report: { source: string; feed: string; ok: boolean; error?: string; added?: number }[] }
+/** Resoconto degli ultimi 7 giorni preparato dal job: ids in ordine di importanza (oltre size ci sono le riserve), brief = righe del sunto. */
+export interface NewsDigest { at: string; days: number; size: number; ids: string[]; brief: string[]; briefAt: string; briefBy: 'llm' | 'auto' }
+export interface NewsFile { digest?: NewsDigest; picks?: Record<string, string[]>; updatedAt: string; sources: number; added: number; items: NewsItem[]; enrichment?: { at: string; done: number; pending: number; error: string }; report: { source: string; feed: string; ok: boolean; error?: string; added?: number }[] }
 
 export const NEWS_URL = 'https://raw.githubusercontent.com/raoulalfredorocher/prompt-harem/news-data/news.json';
 

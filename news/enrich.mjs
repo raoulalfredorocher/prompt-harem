@@ -2,6 +2,7 @@
 // Usa la capability "Arricchimento notizia AI" (seed/news-catalog.json) con Gemini Flash-Lite, piano gratuito.
 // Lotti da 20, backoff sui 429, stop pulito a quota esaurita: le notizie rimaste si riprendono al giro successivo.
 import { readFile, writeFile } from 'node:fs/promises';
+import { briefStillFits, parseBrief, pickDigest, plainBrief } from './digest.mjs';
 
 const FILE = process.argv[2] || 'news.json';
 const KEY = process.env.GEMINI_API_KEY;
@@ -303,6 +304,34 @@ async function select(data, status) {
   console.log(`Selezione (${from}): ${status.picks} notizie in ${Object.keys(data.picks).length} giorni`);
 }
 
+/* ---------- agente Resoconto: le 10 notizie principali degli ultimi 7 giorni e il sunto ---------- */
+const DIGEST_LLM_MS = 4 * 60e3; // tempo massimo per il sunto: il job deve sempre arrivare a pubblicare le notizie
+async function digest(data, model, status) {
+  const { body, from } = await catalogBody('digest', 'news-agente-resoconto');
+  const r = block(body, 'rules');
+  const news = pickDigest(data.items, r);
+  const top = news.slice(0, r.size ?? 10), ids = top.map((n) => n.id);
+  const prev = data.digest;
+  const d = { at: new Date().toISOString(), days: r.days ?? 7, size: r.size ?? 10, ids: news.map((n) => n.id) };
+  const same = prev?.briefBy === 'llm' && prev.briefIds?.join() === ids.join();
+  let brief = null;
+  if (!same && model && top.length) {
+    const input = top.map((n) => ({ title: n.ai.titleIt, summary: n.ai.summary, source: n.source, date: n.date.slice(0, 10) }));
+    const tpl = body.replace(/<schedule>[\s\S]*?<\/schedule>/, '').replace(/<rules>[\s\S]*?<\/rules>/, '').replace(/<selection>[\s\S]*?<\/selection>/, '');
+    try {
+      const late = new Promise((_, no) => setTimeout(() => no(new Error('tempo massimo superato')), DIGEST_LLM_MS));
+      brief = parseBrief(await Promise.race([generate(model, tpl.replace('{{notizie}}', () => JSON.stringify(input, null, 1))), late]), r.briefLines ?? 5);
+      if (!brief) console.log('Sunto: risposta del modello non utilizzabile');
+    } catch (e) { console.log(`Sunto non generato: ${e.message}`); }
+  }
+  if (brief) Object.assign(d, { brief, briefIds: ids, briefBy: 'llm', briefAt: d.at });
+  else if (same || (prev?.briefBy === 'llm' && briefStillFits(prev, ids))) Object.assign(d, { brief: prev.brief, briefIds: prev.briefIds, briefBy: 'llm', briefAt: prev.briefAt });
+  else Object.assign(d, { brief: plainBrief(top, r.briefLines ?? 5), briefIds: ids, briefBy: 'auto', briefAt: d.at });
+  data.digest = d;
+  status.digest = top.length;
+  console.log(`Resoconto (${from}): ${top.length} notizie, sunto ${brief ? 'nuovo' : d.briefBy === 'llm' ? 'invariato' : 'dai titoli'}`);
+}
+
 async function main() {
   const t0 = Date.now();
   const data = JSON.parse(await readFile(FILE, 'utf8'));
@@ -390,6 +419,7 @@ async function main() {
     try { await fullPass(data, model, status, t0); await scoreIndex(data, model, status, t0); } catch (e) { console.log(`Riassunti completi non riusciti: ${e.message}`); }
   }
   try { await select(data, status); } catch (e) { console.log(`Selezione non riuscita: ${e.message}`); }
+  try { await digest(data, model, status); } catch (e) { console.log(`Resoconto non riuscito: ${e.message}`); }
   status.pending = data.items.filter((i) => i.inDash && (i.ai?.v ?? 0) < 2).length;
   if (!status.pending) status.error = '';
   data.enrichment = status;
@@ -397,4 +427,5 @@ async function main() {
   console.log(`Elaborate in questo giro: ${status.done}. In attesa: ${status.pending}. ${status.error}`);
 }
 
-main().catch((e) => { console.error(e); process.exit(1); });
+// Uscita esplicita: una chiamata ancora in corso oltre il tempo massimo del sunto non deve tenere aperto il job.
+main().then(() => process.exit(0)).catch((e) => { console.error(e); process.exit(1); });

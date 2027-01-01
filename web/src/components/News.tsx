@@ -4,7 +4,7 @@ import { Modal } from './Modal';
 import { deleteSource, saveSource, seedSourcesOnce, subscribeSources, type NewsItem, type SourceRow } from '../newsStore';
 import type { NewsAi } from '../newsAi';
 import type { PromptTemplate } from '../../../shared/core';
-import { NewsDashboard, TopNews } from './NewsDashboard';
+import { NewsDashboard, NewsDigestView, TopNews } from './NewsDashboard';
 import { SocialCabin } from './SocialCabin';
 import { sendToCabin } from '../social';
 import SELECTION from '../../../news/selection.json';
@@ -18,7 +18,7 @@ function Linked({ text }: { text: string }) {
 }
 
 // Struttura del percorso "Raoul News AI 24": i contenuti verranno definiti in seguito.
-const STEPS = ['Le fonti', 'Dashboard di notizie', 'Raoul News AI 24', 'Cabina social'];
+const STEPS = ['Le fonti', 'Dashboard di notizie', 'Raoul News AI 24', 'Cabina social', 'Resoconto'];
 
 export function News({ live, canEdit, canDelete, notify, items }: { live: boolean; canEdit: boolean; canDelete: boolean; notify: (m: string) => void; items: PromptTemplate[] }) {
   // Admin: tutti i passi. Lettori ed editor: solo il passo 3 "Raoul News AI 24".
@@ -93,7 +93,8 @@ export function News({ live, canEdit, canDelete, notify, items }: { live: boolea
             </div>
           </> : i === 1 ? <NewsDashboard items={items} isAdmin={canDelete} live={live} notify={notify} openId={focus?.step === 1 ? focus.id : undefined} onGoTop={(id) => jump(2, id)} />
             : i === 2 ? <TopNews items={items} isAdmin={canDelete} live={live} notify={notify} openId={focus?.step === 2 ? focus.id : undefined} onGoDash={visible.includes(1) ? (id) => jump(1, id) : undefined} onCreateContent={toCabin} />
-            : i === 3 ? <SocialCabin catalog={items} notify={notify} onGoNews={() => go(2)} /> : <p className="lead">Sezione in preparazione.</p>}
+            : i === 3 ? <SocialCabin catalog={items} notify={notify} onGoNews={() => go(2)} />
+            : i === 4 ? <NewsDigestView items={items} isAdmin={canDelete} live={live} notify={notify} onGoTop={(id) => jump(2, id)} /> : <p className="lead">Sezione in preparazione.</p>}
         </section>
       </div>
       {editing && (

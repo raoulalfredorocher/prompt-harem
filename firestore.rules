@@ -1,7 +1,7 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // __OWNER_EMAIL__ viene sostituito dal workflow di deploy con il segreto OWNER_EMAIL.
+    // __OWNER_EMAIL__ viene sostituito solo nella copia pubblicata: l'email non va nel repository.
     function isOwner() {
       return request.auth != null
         && request.auth.token.email == '__OWNER_EMAIL__'
@@ -32,18 +32,30 @@ service cloud.firestore {
         && d.type in ['prompt', 'system', 'skill', 'capability', 'agent']
         && d.status in ['bozza', 'validato']
         && d.tags is list && d.tags.size() <= 50
-        && d.usageCount is int && d.usageCount >= 0;
+        && d.usageCount is int && d.usageCount >= 0
+        && (!('variables' in d) || (d.variables is list && d.variables.size() <= 100))
+        && (!('attachments' in d) || (d.attachments is list && d.attachments.size() <= 50))
+        && (!('embedding' in d) || (d.embedding is string && d.embedding.size() <= 2000 && d.embedding.matches('^[A-Za-z0-9+/]+={0,2}$')));
+    }
+
+    // Prompt eseguiti dal job delle notizie (news-* e Traduttore Linguistico): un editor può solo contarne gli utilizzi.
+    function delJob(id) {
+      return id.matches('news-.*') || id == 'wqRZSlk8ccocPCIrgUAW';
+    }
+    function soloContatori() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['usageCount', 'favorite']);
     }
 
     match /prompts/{id} {
       allow read: if canRead();
       allow delete: if isOwner();
-      allow create, update: if canEdit() && validTemplate(request.resource.data);
+      allow create: if canEdit() && validTemplate(request.resource.data) && (isOwner() || !delJob(id));
+      allow update: if canEdit() && validTemplate(request.resource.data) && (isOwner() || !delJob(id) || soloContatori());
 
       // Storico delle versioni precedenti (immutabile)
       match /versions/{v} {
         allow read: if canRead();
-        allow create: if canEdit();
+        allow create: if canEdit() && validTemplate(request.resource.data) && request.resource.data.savedAt is number;
         allow delete: if isOwner();
       }
     }
@@ -63,13 +75,30 @@ service cloud.firestore {
 
     // Copia del catalogo per il connettore Claude: leggibile solo da chi conosce l'id segreto
     // (128 bit casuali). Elencare gli export è vietato; scrive solo il proprietario.
+    function exportAttivo(eid) {
+      return eid.size() >= 32 && get(/databases/$(database)/documents/config/mcp).data.exportId == eid;
+    }
+    // Un editor aggiorna la copia solo nella stessa scrittura del template e solo con lo stesso contenuto.
+    function copiaFedele(id) {
+      return request.resource.data.diff(getAfter(/databases/$(database)/documents/prompts/$(id)).data)
+        .affectedKeys().hasOnly(['embedding', 'embeddingModel', 'embeddingKey']);
+    }
     match /exports/{eid} {
-      allow get: if eid.size() >= 32;
-      allow write: if isOwner();
+      allow get: if isOwner() || exportAttivo(eid);
+      allow delete: if isOwner();
+      allow create, update: if exportAttivo(eid)
+        && (isOwner() || (canEdit() && request.resource.data.updatedAt is number
+          && (resource == null || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['updatedAt']))));
       match /items/{id} {
-        allow read: if eid.size() >= 32;
-        allow write: if isOwner();
+        allow read: if isOwner() || exportAttivo(eid);
+        allow delete: if isOwner();
+        allow create, update: if exportAttivo(eid) && (isOwner() || (canEdit() && copiaFedele(id)));
       }
+    }
+    // Id dell'export in uso, per gli editor: serve a tenere allineato il connettore quando l'admin non ha l'app aperta.
+    match /connector/{id} {
+      allow get: if canEdit();
+      allow write: if isOwner() && id == 'current';
     }
 
     // Fonti di Raoul News AI 24
@@ -78,21 +107,18 @@ service cloud.firestore {
       allow read: if isOwner();
       // Il job giornaliero (GitHub Actions, senza credenziali) legge solo le fonti attive per la raccolta:
       // nomi e URL di feed pubblici. La query deve filtrare collect == true.
-      allow list: if resource.data.collect == true;
+      allow list: if resource.data.collect == true && request.query.limit <= 200;
       allow delete: if isOwner();
       allow create, update: if isOwner()
         && request.resource.data.cells is list && request.resource.data.cells.size() == 8
         && request.resource.data.order is number;
     }
 
-    // Arricchimento in italiano delle notizie (traduzione, categorie, TL;DR, entità): lo scrive l'app con la chiave Gemini dell'admin.
-    // Lettura pubblica: sono derivati di notizie pubbliche e il job di GitHub Actions li recupera senza credenziali.
+    // Vecchio archivio delle traduzioni: oggi stanno in news.json. Resta leggibile e cancellabile solo dal proprietario.
     match /newsAi/{id} {
-      allow read: if true;
-      allow write: if isOwner() && request.resource.data.titleIt is string && request.resource.data.categories is list;
+      allow read, delete: if isOwner();
     }
 
-    // La tua opinione sulla notizia (solo Raoul la scrive; minimo 150 caratteri).
     // Feedback di Raoul sulle notizie e sul Raoul Index: servirà a ricalibrare algoritmo e selezione.
     match /newsFeedback/{id} {
       allow read: if isOwner();
@@ -101,9 +127,10 @@ service cloud.firestore {
         && (!('index' in request.resource.data) || request.resource.data.index in ['alto', 'giusto', 'basso']);
     }
 
-    // Notizie eliminate dall'admin: le nasconde l'app e le toglie il job (lettura pubblica, senza contenuti).
+    // Notizie eliminate dall'admin: le nasconde l'app e le toglie il job (lettura pubblica a pagine, senza contenuti).
     match /newsHidden/{id} {
-      allow read: if true;
+      allow read: if canRead();
+      allow list: if request.query.limit <= 300;
       allow write: if isOwner();
     }
 
@@ -119,6 +146,7 @@ service cloud.firestore {
       allow read, write: if isOwner();
     }
 
+    // La tua opinione sulla notizia (solo Raoul la scrive; minimo 150 caratteri).
     match /newsOpinions/{id} {
       allow read: if isOwner();
       allow write: if isOwner() && request.resource.data.text is string
@@ -127,7 +155,7 @@ service cloud.firestore {
 
     // Prompt usati dal job notturno delle notizie (capability di arricchimento, regole di traduzione): li scrive l'app dell'admin.
     match /public/{id} {
-      allow read: if true;
+      allow get: if true;
       allow write: if isOwner() && id in ['newsPrompts', 'newsFeedback'];
     }
 

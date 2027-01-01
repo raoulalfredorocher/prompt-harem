@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { PromptTemplate } from '../../../shared/core';
 import { cachedNews, loadNews, type NewsFile, type NewsItem } from '../newsStore';
 import { AI_V, NEWS_CATEGORIES, OPINION_MIN, indexColor, exportFeedback, hideNews, loadFeedback, loadHidden, loadOpinion, raoulIndex, saveFeedback, type NewsFeedback, saveOpinion, writeMessage, type NewsAi } from '../newsAi';
@@ -11,8 +11,9 @@ const SENT_CLASS: Record<string, string> = { Fattuale: 'sent-fact', Hype: 'sent-
 const fmt = (iso: string) => new Date(iso).toLocaleString('it-IT', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 const fmtDay = (iso: string) => new Date(iso).toLocaleDateString('it-IT', { weekday: 'short', day: 'numeric', month: 'short' });
 const PAGE = 24;
-/** Prossimo giro del job (04:30, 11:30 e 17:30 UTC), in ora locale. */
+const normText = (t: string) => t.toLowerCase().replace(/[\u2010-\u2015]/g, '-');
 const catsOf = (n: NewsItem) => (n.ai?.categories?.length ? n.ai.categories : n.kwCategories?.length ? n.kwCategories : ['Nuove capabilities']);
+/** Prossimo giro del job (orari UTC di worker/wrangler.toml), in ora locale. */
 function nextRun(): string {
   const runs = [[3, 20], [5, 20], [11, 30], [17, 30]];
   const d = new Date(); d.setUTCMinutes(0, 0, 0);
@@ -42,7 +43,7 @@ function groupSame(list: NewsItem[], idx: Map<string, number>): { rep: NewsItem;
 }
 
 function IndexBadge({ v, big, prov }: { v: number; big?: boolean; prov?: boolean }) {
-  return <span className={`rindex ${big ? 'rindex-big' : ''}`} style={{ background: prov ? '#b8b8b8' : indexColor(v) }} title={prov ? 'Raoul Index provvisorio: l\'agente non l\'ha ancora calcolato' : 'Raoul Index'}>{prov ? `~${v}` : v}</span>;
+  return <span className={`rindex ${big ? 'rindex-big' : ''}`} style={{ background: prov ? '#6f7380' : indexColor(v) }} title={prov ? 'Raoul Index provvisorio: l\'agente non l\'ha ancora calcolato' : 'Raoul Index'}>{prov ? `~${v}` : v}</span>;
 }
 
 interface Props { items: PromptTemplate[]; isAdmin: boolean; live: boolean; notify: (m: string) => void; onCreateContent: (n: NewsItem, ai: NewsAi | undefined, opinion: string) => void }
@@ -76,22 +77,23 @@ export function NewsDashboard({ items: catalog, isAdmin, live, notify, openId, o
   const pendingNote = enr?.error ? `Non ancora tradotta: ${enr.error}.` : `Non ancora tradotta: arriva con il prossimo giro (${nextRun()}).`;
 
   const srcs = useMemo(() => [...new Set(items.map((x) => x.source))].sort(), [items]);
+  // Testo di ricerca preparato una volta per notizia, non a ogni tasto e per ogni parola.
+  const hay = useMemo(() => new Map(items.map((x) => { const a = ai.get(x.id); return [x.id, normText(`${a?.titleIt ?? ''} ${a?.summary ?? ''} ${x.title} ${x.excerpt} ${x.source}`)]; })), [items, ai]);
   const visible = useMemo(() => {
     const since = Date.now() - (RANGES.find((r) => r.k === range)?.d ?? 7) * 864e5;
-    const norm = (t: string) => t.toLowerCase().replace(/[\u2010-\u2015]/g, '-');
-    const words = norm(q).split(/\s+/).filter(Boolean);
+    const words = normText(q).split(/\s+/).filter(Boolean);
     return items.filter((x) => {
       const a = ai.get(x.id);
       if (!a) return false; // solo notizie già tradotte e classificate
       return Date.parse(x.date) >= since && (!cats.length || catsOf(x).some((c) => cats.includes(c))) && (!src || x.source === src)
         && (idx.get(x.id) ?? 0) >= Number(minIdx) && (!entity || a?.entities.some((e) => e.name === entity))
-        && words.every((w) => norm(`${a?.titleIt ?? ''} ${a?.summary ?? ''} ${x.title} ${x.excerpt} ${x.source}`).includes(w));
+        && words.every((w) => (hay.get(x.id) ?? '').includes(w));
     }).sort((a, b) => sort === 'old' ? a.date.localeCompare(b.date)
       : sort === 'az' ? (ai.get(a.id)?.titleIt ?? a.title).localeCompare(ai.get(b.id)?.titleIt ?? b.title, 'it')
       : sort === 'index' ? (idx.get(b.id) ?? 0) - (idx.get(a.id) ?? 0)
       : sort === 'indexAsc' ? (idx.get(a.id) ?? 0) - (idx.get(b.id) ?? 0)
       : b.date.localeCompare(a.date));
-  }, [items, ai, idx, q, cats, src, range, minIdx, entity, sort]);
+  }, [items, ai, hay, idx, q, cats, src, range, minIdx, entity, sort]);
 
   const cards = useMemo(() => groupSame(visible, idx), [visible, idx]);
   const failed = (data?.report ?? []).filter((r) => !r.ok);
@@ -156,18 +158,29 @@ export function NewsDashboard({ items: catalog, isAdmin, live, notify, openId, o
 
 function Feedback({ n, ai, index, live, notify }: { n: NewsItem; ai?: NewsAi; index: number; live: boolean; notify: (m: string) => void }) {
   const [fb, setFb] = useState<NewsFeedback>({});
-  useEffect(() => { setFb({}); if (live) loadFeedback(n.id).then(setFb).catch(() => undefined); }, [n.id, live]);
+  // Finché il voto salvato non è stato letto i pulsanti restano fermi: un clic non può cancellare l'altro voto già dato.
+  const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [tries, setTries] = useState(0);
+  useEffect(() => {
+    let stale = false;
+    setFb({}); setState(live ? 'loading' : 'ready');
+    if (live) loadFeedback(n.id).then((f) => { if (!stale) { setFb(f); setState('ready'); } }).catch(() => { if (!stale) setState('error'); });
+    return () => { stale = true; };
+  }, [n.id, live, tries]);
   const set = async (k: keyof NewsFeedback, v: string) => {
     const next = { ...fb, [k]: fb[k] === v ? undefined : v } as NewsFeedback;
     const clean = Object.fromEntries(Object.entries(next).filter(([, x]) => x)) as NewsFeedback;
-    setFb(clean);
-    try { await saveFeedback(n, ai, index, clean); notify('Feedback salvato'); exportFeedback().catch(() => undefined); } catch { notify('Feedback non salvato'); }
+    const prev = fb;
+    setFb(clean); setState('loading');
+    try { await saveFeedback(n, ai, index, clean); notify('Feedback salvato'); exportFeedback(n.id).catch(() => undefined); } catch { setFb(prev); notify('Feedback non salvato'); }
+    setState('ready');
   };
-  const B = (k: keyof NewsFeedback, v: string, l: string) => <button className={`tag ${fb[k] === v ? 'tag-on' : ''}`} aria-pressed={fb[k] === v} onClick={() => set(k, v)}>{l}</button>;
+  const B = (k: keyof NewsFeedback, v: string, l: string) => <button className={`tag ${fb[k] === v ? 'tag-on' : ''}`} aria-pressed={fb[k] === v} disabled={state !== 'ready'} onClick={() => set(k, v)}>{l}</button>;
   return <section className="detail-area feedback" id="news-feedback">
     <h3 className="detail-area-title">Feedback</h3>
     <div className="feedback-row"><span className="meta">La notizia</span>{B('news', 'ok', '👍 Va bene')}{B('news', 'ko', '👎 Non mi serve')}</div>
     <div className="feedback-row"><span className="meta">Raoul Index {index}</span>{B('index', 'alto', 'Troppo alto')}{B('index', 'giusto', 'Giusto')}{B('index', 'basso', 'Troppo basso')}</div>
+    {state === 'error' && <p className="meta warn">Feedback già dati non leggibili. <button className="link-btn" onClick={() => setTries(tries + 1)}>Riprova</button></p>}
   </section>;
 }
 
@@ -191,14 +204,21 @@ function Detail({ n, ai, all, aiMap, index, catalog, isAdmin, live, notify, pend
   const [opEdit, setOpEdit] = useState(false);
   const [msg, setMsg] = useState<{ kind: 'whatsapp' | 'email'; text: string } | null>(null);
   const [busy, setBusy] = useState('');
+  const [opState, setOpState] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [opTries, setOpTries] = useState(0);
+  const current = useRef(n.id);
+  current.current = n.id;
   useEffect(() => {
-    setOp(''); setOpSaved(null); setOpEdit(false); setMsg(null);
-    if (live) loadOpinion(n.id).then((o) => { if (o) { setOp(o.text); setOpSaved(o.updatedAt); } else setOpEdit(true); }).catch(() => setOpEdit(true));
+    let stale = false; // risposta arrivata dopo il passaggio a un'altra notizia: si ignora
+    setOp(''); setOpSaved(null); setOpEdit(false); setMsg(null); setOpState(live && isAdmin ? 'loading' : 'ready');
+    if (live && isAdmin) loadOpinion(n.id).then((o) => { if (stale) return; if (o) { setOp(o.text); setOpSaved(o.updatedAt); } else setOpEdit(true); setOpState('ready'); }).catch(() => { if (!stale) setOpState('error'); });
     else setOpEdit(true);
-  }, [n.id, live]);
+    return () => { stale = true; };
+  }, [n.id, live, isAdmin, opTries]);
   const rel = useMemo(() => related(n, all, aiMap), [n, all, aiMap]);
   const save = async () => {
-    try { await saveOpinion(n.id, op.trim()); setOpSaved(Date.now()); setOpEdit(false); notify('Opinione salvata'); } catch { notify('Salvataggio non riuscito'); }
+    const id = n.id;
+    try { await saveOpinion(id, op.trim()); if (current.current !== id) { notify('Opinione salvata'); return; } setOpSaved(Date.now()); setOpEdit(false); notify('Opinione salvata'); } catch { notify('Salvataggio non riuscito'); }
   };
   const create = async () => {
     setBusy('create');
@@ -207,7 +227,7 @@ function Detail({ n, ai, all, aiMap, index, catalog, isAdmin, live, notify, pend
   };
   const gen = useCallback(async (kind: 'whatsapp' | 'email') => {
     setBusy(kind);
-    try { setMsg({ kind, text: await writeMessage(kind, n, ai, catalog) }); } catch (e) { notify(`Generazione non riuscita: ${e instanceof Error ? e.message : e}`); }
+    try { const text = await writeMessage(kind, n, ai, catalog); if (current.current === n.id) setMsg({ kind, text }); } catch (e) { notify(`Generazione non riuscita: ${e instanceof Error ? e.message : e}`); }
     setBusy('');
   }, [n, ai, catalog, notify]);
   const copy = async (t: string) => { try { await navigator.clipboard.writeText(t); notify('Copiato'); } catch { notify('Copia non riuscita'); } };
@@ -257,7 +277,7 @@ function Detail({ n, ai, all, aiMap, index, catalog, isAdmin, live, notify, pend
       {actions && <section className="detail-area">
         <h3 className="detail-area-title">3 · Azione</h3>
         <div className="detail-actions">
-          {isAdmin && <button className="btn btn-ghost" disabled={!!busy || len < OPINION_MIN} title={len < OPINION_MIN ? 'Prima scrivi il tuo parere (minimo 150 caratteri)' : ''} onClick={create}>Crea un contenuto</button>}
+          {isAdmin && <button className="btn btn-ghost" disabled={!!busy || opState !== 'ready' || len < OPINION_MIN} title={len < OPINION_MIN ? 'Prima scrivi il tuo parere (minimo 150 caratteri)' : ''} onClick={create}>Crea un contenuto</button>}
           {isAdmin && <button className="btn btn-ghost" disabled={!!busy} onClick={() => gen('whatsapp')}>{busy === 'whatsapp' ? 'Scrivo…' : 'Scrivi un messaggio veloce'}</button>}
           {isAdmin && <button className="btn btn-ghost" disabled={!!busy} onClick={() => gen('email')}>{busy === 'email' ? 'Scrivo…' : 'Scrivi una mail professionale'}</button>}
           <a className="btn btn-primary" href={n.url} target="_blank" rel="noopener noreferrer">Leggi la fonte →</a>
@@ -272,12 +292,12 @@ function Detail({ n, ai, all, aiMap, index, catalog, isAdmin, live, notify, pend
           </div>
         </div>}
         <h4 className="detail-sub">La tua opinione</h4>
-        {opEdit && isAdmin ? <>
+        {opState === 'loading' ? <p className="meta">Caricamento…</p> : opState === 'error' ? <p className="meta warn">Opinione non leggibile: per non sovrascriverla il salvataggio è sospeso. <button className="link-btn" onClick={() => setOpTries(opTries + 1)}>Riprova</button></p> : opEdit && isAdmin ? <>
           <textarea className="opinion" rows={5} value={op} onChange={(e) => setOp(e.target.value)} placeholder="Il tuo punto di vista sulla notizia (minimo 150 caratteri)" />
           <div className="modal-actions">
             <span className={`meta ${len < OPINION_MIN ? 'warn' : ''}`}>{len} / {OPINION_MIN} caratteri minimi</span>
             <span className="spacer" />
-            {opSaved && <button className="btn btn-ghost" onClick={() => { setOpEdit(false); loadOpinion(n.id).then((o) => o && setOp(o.text)); }}>Annulla</button>}
+            {opSaved && <button className="btn btn-ghost" onClick={() => setOpTries(opTries + 1)}>Annulla</button>}
             <button className="btn btn-primary" disabled={len < OPINION_MIN} onClick={save}>Salva</button>
           </div>
         </> : op ? <>
@@ -322,7 +342,8 @@ function Calendar({ marked, value, onChange }: { marked: Set<string>; value: str
 export function TopNews({ items: catalog, isAdmin, live, notify, onCreateContent, openId, onGoDash }: TopProps) {
   const [data, setData] = useState<NewsFile | null | undefined>(() => cachedNews() ?? undefined);
   const [open, setOpen] = useState<NewsItem | null>(null);
-  useEffect(() => { loadNews().then(setData).catch(() => setData((x) => x ?? null)); }, []);
+  const [err, setErr] = useState(false);
+  useEffect(() => { loadNews().then(setData).catch(() => { setErr(true); setData((x) => x ?? null); }); }, []);
   const [removed, setRemoved] = useState<Set<string>>(new Set());
   useEffect(() => { if (live) loadHidden().then(setRemoved).catch(() => undefined); }, [live]);
   const items = useMemo(() => (data?.items ?? []).filter((n) => !removed.has(n.id)), [data, removed]);
@@ -335,8 +356,9 @@ export function TopNews({ items: catalog, isAdmin, live, notify, onCreateContent
   const allDays = Object.entries(data?.picks ?? {}).map(([d, ids]) => [d, ids.map((id) => byId.get(id)).filter(Boolean) as NewsItem[]] as const).filter(([, l]) => l.length);
   const days = allDays.filter(([d]) => !day || d === day).map(([d, l]) => [d, l.filter((x) => !cos.length || ofCo(x).some((c) => cos.includes(c)))] as const).filter(([, l]) => l.length);
   if (data === undefined) return <p className="lead">Caricamento delle notizie…</p>;
+  if (!data && err) return <p className="lead">Notizie non raggiungibili in questo momento: controlla la rete e riapri la sezione.</p>;
   return <>
-    <p className="lead">Al massimo 5 notizie al giorno, solo con Raoul Index almeno 80.</p>
+    <p className="lead">Al massimo 5 notizie al giorno con Raoul Index almeno 80. Nei giorni poveri restano le 3 migliori, da 50 in su.</p>
     <div className="top-filters">
       <Calendar marked={new Set(allDays.map(([d]) => d))} value={day} onChange={setDay} />
       <div className="tag-filter" role="group" aria-label="Compagnia (selezione multipla)">
@@ -344,7 +366,7 @@ export function TopNews({ items: catalog, isAdmin, live, notify, onCreateContent
         {(cos.length > 0 || day) && <button className="link-btn" onClick={() => { setCos([]); setDay(''); }}>Tutti i giorni e le compagnie</button>}
       </div>
     </div>
-    {!days.length && <p className="meta">{day || cos.length ? 'Nessuna notizia con questi filtri.' : 'Nessuna notizia ha ancora raggiunto un Raoul Index di 80.'}</p>}
+    {!days.length && <p className="meta">{day || cos.length ? 'Nessuna notizia con questi filtri.' : 'Nessuna notizia selezionata: arrivano con il prossimo giro.'}</p>}
     {days.map(([d, list]) => <section key={d}>
       <h3 className="detail-sub">{new Date(`${d}T12:00:00`).toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long' })}</h3>
       <div className="news-grid">{list.map((x) => {
@@ -368,7 +390,8 @@ export function NewsDigestView({ items: catalog, isAdmin, live, notify, onGoTop 
   const [data, setData] = useState<NewsFile | null | undefined>(() => cachedNews() ?? undefined);
   const [open, setOpen] = useState<NewsItem | null>(null);
   const [removed, setRemoved] = useState<Set<string>>(new Set());
-  useEffect(() => { loadNews().then(setData).catch(() => setData((x) => x ?? null)); }, []);
+  const [err, setErr] = useState(false);
+  useEffect(() => { loadNews().then(setData).catch(() => { setErr(true); setData((x) => x ?? null); }); }, []);
   useEffect(() => { if (live) loadHidden().then(setRemoved).catch(() => undefined); }, [live]);
   const items = useMemo(() => (data?.items ?? []).filter((n) => !removed.has(n.id)), [data, removed]);
   const ai = useMemo(() => new Map(items.filter((n) => n.ai?.titleIt && (n.ai.v ?? 0) >= AI_V && n.inDash !== false).map((n) => [n.id, n.ai as NewsAi])), [items]);
@@ -378,6 +401,7 @@ export function NewsDigestView({ items: catalog, isAdmin, live, notify, onGoTop 
     return (dg?.ids ?? []).map((id) => byId.get(id)).filter((n): n is NewsItem => !!n && ai.has(n.id)).slice(0, dg?.size ?? 10);
   }, [dg, items, ai]);
   if (data === undefined) return <p className="lead">Caricamento del resoconto…</p>;
+  if (!data && err) return <p className="lead">Notizie non raggiungibili in questo momento: controlla la rete e riapri la sezione.</p>;
   if (!dg || !list.length) return <p className="lead">Il resoconto non è ancora disponibile: arriva con il prossimo giro ({nextRun()}).</p>;
   const from = new Date(Date.parse(dg.at) - dg.days * 864e5).toISOString();
   return <>

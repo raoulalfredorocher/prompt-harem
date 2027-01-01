@@ -39,7 +39,7 @@ export function ConnectorModal({ exportId, onClose, onRotated, notify }: {
       <div className="modal-actions">
         <button className="btn btn-ghost" disabled={busy} onClick={rotate}>Rigenera link</button>
         <span className="spacer" />
-        {base && <button className="btn btn-primary" onClick={() => { navigator.clipboard.writeText(url); notify('Link copiato'); }}>Copia link</button>}
+        {base && <button className="btn btn-primary" onClick={() => navigator.clipboard.writeText(url).then(() => notify('Link copiato'), () => notify('Copia non riuscita: seleziona il link e copialo a mano'))}>Copia link</button>}
       </div>
     </Modal>
   );

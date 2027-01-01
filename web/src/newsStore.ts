@@ -18,6 +18,17 @@ export async function seedSourcesOnce(): Promise<void> {
   if (!data?.seeded) SOURCES.forEach((cells, i) => b.set(doc(col, sid(i + 1)), { order: i + 1, cells }));
   const v = Number(data?.selectionVersion) || 0;
   if (v >= SELECTION.version) { if (!data?.seeded) { b.set(flag, { seeded: true }, { merge: true }); await b.commit(); } return; }
+  if (data?.seeded && v >= 4) {
+    // Dalla versione 4 le scelte sono di Raoul: si correggono solo gli indirizzi dei feed dismessi.
+    const fixes = SELECTION.feedFixes as Record<string, string>;
+    (await getDocsFromServer(col)).docs.forEach((d) => {
+      const feeds = (d.data().feeds as string[] | undefined) ?? [];
+      if (feeds.some((u) => u in fixes)) b.set(d.ref, { feeds: [...new Set(feeds.map((u) => fixes[u] ?? u).filter(Boolean))] }, { merge: true });
+    });
+    b.set(flag, { selectionVersion: SELECTION.version }, { merge: true });
+    await b.commit();
+    return;
+  }
   const chosen = new Map(SELECTION.sources.map((s) => [sid(s.n), s]));
   // Solo righe esistenti (Raoul può averne eliminate). Le fonti scelte diventano attive, le altre restano spente.
   const ids = data?.seeded ? (await getDocsFromServer(col)).docs.map((d) => d.id) : SOURCES.map((_, i) => sid(i + 1));
@@ -56,11 +67,23 @@ const CACHE = 'ph-news-v2';
 export function cachedNews(): NewsFile | null {
   try { return JSON.parse(localStorage.getItem(CACHE) || 'null'); } catch { return null; }
 }
-export async function loadNews(): Promise<NewsFile | null> {
-  const r = await fetch(`${NEWS_URL}?t=${Math.floor(Date.now() / 300000)}`, { cache: 'no-cache' });
+/** Una sola richiesta ogni 5 minuti per tutte le sezioni; senza parametri nell'URL il browser può ricevere un 304 invece del file intero. */
+let shared: { at: number; p: Promise<NewsFile | null> } | undefined;
+let stored = '';
+export function loadNews(): Promise<NewsFile | null> {
+  if (shared && Date.now() - shared.at < 300000) return shared.p;
+  const p = fetchNews();
+  shared = { at: Date.now(), p };
+  p.catch(() => { shared = undefined; });
+  return p;
+}
+async function fetchNews(): Promise<NewsFile | null> {
+  const r = await fetch(NEWS_URL, { cache: 'no-cache' });
   if (r.status === 404) return null;
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
-  const d = (await r.json()) as NewsFile;
-  try { localStorage.setItem(CACHE, JSON.stringify(d)); } catch { /* spazio esaurito: si resta senza cache */ }
+  const raw = await r.text();
+  const d = JSON.parse(raw) as NewsFile;
+  const rev = `${d.updatedAt}|${d.enrichment?.at ?? ''}`;
+  if (rev !== stored) { try { localStorage.setItem(CACHE, raw); stored = rev; } catch { /* spazio esaurito: si resta senza cache */ } }
   return d;
 }

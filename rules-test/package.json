@@ -1,0 +1,21 @@
+{
+  "name": "prompt-harem-rules-test",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "test": "firebase emulators:exec --only firestore --project demo-prompt-harem \"node rules.test.mjs\""
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^5.0.2",
+    "firebase": "^12.19.0",
+    "firebase-tools": "^15.0.0"
+  },
+  "overrides": {
+    "@grpc/grpc-js": "^1.14.7",
+    "glob": "^15.0.21",
+    "uuid": "^11.1.1",
+    "tar": "^8.2.4",
+    "@opentelemetry/core": "^2.8.0"
+  }
+}

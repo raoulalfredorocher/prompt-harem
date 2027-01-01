@@ -19,12 +19,12 @@ export function AdminModal({ onClose, notify }: { onClose: () => void; notify: (
   const setRole = (u: AppUser, role: AppUser['role']) => saveUser({ ...u, role }).catch(() => notify('Modifica non riuscita'));
   const remove = async (u: AppUser) => {
     if (!confirm(`Togliere l'accesso a ${u.name} (${u.email})?`)) return;
-    try { await removeUser(u.email); notify('Accesso revocato'); } catch { notify('Rimozione non riuscita'); }
+    try { await removeUser(u.email); notify(u.role === 'editor' ? 'Accesso revocato. Per escluderlo anche dal connettore, usa "Rigenera link"' : 'Accesso revocato'); } catch { notify('Rimozione non riuscita'); }
   };
 
   return (
     <Modal title="Admin · Utenti autorizzati" onClose={onClose} wide>
-      <p className="field-hint">Chi è in elenco accede con il proprio account Google. Lettore: consulta catalogo e fonti. Editor: aggiunge e modifica, non elimina.</p>
+      <p className="field-hint">Chi è in elenco accede con il proprio account Google. Lettore: consulta catalogo e notizie scelte. Editor: aggiunge e modifica i template, non elimina.</p>
       <div className="choose-table-wrap">
         <table className="choose-table">
           <thead><tr><th>Nome</th><th>Email</th><th>Permessi</th><th /></tr></thead>
@@ -35,11 +35,11 @@ export function AdminModal({ onClose, notify }: { onClose: () => void; notify: (
                 <td><strong>{u.name}</strong></td>
                 <td>{u.email}</td>
                 <td>
-                  <select value={u.role} onChange={(e) => setRole(u, e.target.value as AppUser['role'])} aria-label="Permessi">
+                  <select value={u.role} onChange={(e) => setRole(u, e.target.value as AppUser['role'])} aria-label={`Permessi di ${u.name}`}>
                     {ROLES.map((r) => <option key={r.v} value={r.v}>{r.l}</option>)}
                   </select>
                 </td>
-                <td className="row-actions"><button className="icon-btn" onClick={() => remove(u)} aria-label="Rimuovi">🗑</button></td>
+                <td className="row-actions"><button className="icon-btn" onClick={() => remove(u)} aria-label={`Rimuovi ${u.name}`}>🗑</button></td>
               </tr>
             ))}
           </tbody>

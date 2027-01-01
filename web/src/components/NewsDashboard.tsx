@@ -362,3 +362,56 @@ export function TopNews({ items: catalog, isAdmin, live, notify, onCreateContent
       extra={onGoDash ? <button className="btn btn-ghost" onClick={() => onGoDash(open.id)}>Apri nella Dashboard →</button> : null} />}
   </>;
 }
+
+/** Sezione Resoconto: sunto e 10 notizie principali degli ultimi 7 giorni, scelte dal job (news/digest.mjs). */
+export function NewsDigestView({ items: catalog, isAdmin, live, notify, onGoTop }: Omit<DashProps, 'openId'>) {
+  const [data, setData] = useState<NewsFile | null | undefined>(() => cachedNews() ?? undefined);
+  const [open, setOpen] = useState<NewsItem | null>(null);
+  const [removed, setRemoved] = useState<Set<string>>(new Set());
+  useEffect(() => { loadNews().then(setData).catch(() => setData((x) => x ?? null)); }, []);
+  useEffect(() => { if (live) loadHidden().then(setRemoved).catch(() => undefined); }, [live]);
+  const items = useMemo(() => (data?.items ?? []).filter((n) => !removed.has(n.id)), [data, removed]);
+  const ai = useMemo(() => new Map(items.filter((n) => n.ai?.titleIt && (n.ai.v ?? 0) >= AI_V && n.inDash !== false).map((n) => [n.id, n.ai as NewsAi])), [items]);
+  const dg = data?.digest;
+  const list = useMemo(() => {
+    const byId = new Map(items.map((n) => [n.id, n]));
+    return (dg?.ids ?? []).map((id) => byId.get(id)).filter((n): n is NewsItem => !!n && ai.has(n.id)).slice(0, dg?.size ?? 10);
+  }, [dg, items, ai]);
+  if (data === undefined) return <p className="lead">Caricamento del resoconto…</p>;
+  if (!dg || !list.length) return <p className="lead">Il resoconto non è ancora disponibile: arriva con il prossimo giro ({nextRun()}).</p>;
+  const from = new Date(Date.parse(dg.at) - dg.days * 864e5).toISOString();
+  return <>
+    <p className="lead">Le {list.length} notizie principali degli ultimi {dg.days} giorni, da {fmtDay(from)} a {fmtDay(dg.at)}.</p>
+    {dg.brief.length > 0 && <section className="digest-brief" aria-label="Sunto della settimana">
+      <h3 className="detail-area-title">In breve</h3>
+      <ul className="tldr">{dg.brief.map((t) => <li key={t}>{t}</li>)}</ul>
+      <p className="meta">Sunto aggiornato il {fmt(dg.briefAt)}</p>
+    </section>}
+    <div className="grid news-grid">{list.map((x, i) => {
+      const a = ai.get(x.id);
+      return <article key={x.id} className="card news-card">
+        <div className="card-top">
+          <strong className="digest-pos">{i + 1}</strong>
+          {catsOf(x).map((c) => <span key={c} className="badge badge-type">{c}</span>)}
+          <span className="spacer" />
+          <time className="meta" dateTime={x.date}>{fmtDay(x.date)}</time>
+          <IndexBadge v={x.index ?? 0} />
+        </div>
+        <h3 className="card-title"><button className="news-title-btn" onClick={() => setOpen(x)}>{a?.titleIt || x.title}</button></h3>
+        <div className="news-body">
+          {x.image && <img className="news-img" src={x.image} alt="" loading="lazy" referrerPolicy="no-referrer" onError={(e) => { e.currentTarget.style.display = 'none'; }} />}
+          <p className="card-desc">{a?.summary || x.excerpt}</p>
+        </div>
+        <footer className="card-foot">
+          <strong className="news-source">{x.source}</strong>
+          <span className="spacer" />
+          <button className="btn btn-ghost" onClick={() => setOpen(x)}>Dettaglio</button>
+          <a className="btn btn-primary" href={x.url} target="_blank" rel="noopener noreferrer">Leggi →</a>
+        </footer>
+      </article>;
+    })}</div>
+    {open && <Detail n={open} ai={ai.get(open.id)} all={items} aiMap={ai} index={raoulIndex(open, ai.get(open.id))} catalog={catalog} isAdmin={isAdmin} live={live} notify={notify} pendingNote=""
+      onClose={() => setOpen(null)} onOpen={setOpen} onEntity={() => undefined} onCreate={() => undefined}
+      extra={onGoTop && Object.values(data?.picks ?? {}).some((l) => l.includes(open.id)) ? <button className="btn btn-ghost" onClick={() => onGoTop(open.id)}>Vedi in Raoul News AI 24 →</button> : null} />}
+  </>;
+}

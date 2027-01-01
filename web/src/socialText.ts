@@ -30,6 +30,24 @@ export function parsePost(raw: string, ch: string): ParsedPost {
   };
 }
 
+/** Nome della fonte per la grafica: per gli aggregatori conta il sito dell'articolo. */
+export function sourceLabel(source: string, url: string): string {
+  if (/^hacker news/i.test(source)) { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { /* resta il nome della fonte */ } }
+  return source.replace(/\s*\([^)]*\)\s*$/, '');
+}
+
+const words = (s: string) => s.toLowerCase().match(/[\p{L}\d]+/gu) ?? [];
+/** Difetti che rendono il testo inutile: troppo corto o copiato dal parere. Vuoto se va bene. */
+export function weakness(text: string, opinion: string, ch: string): string {
+  const body = words(text.replace(/https?:\/\/\S+|#\S+/g, ' ')), op = words(opinion), n = 6;
+  const seen = new Set(op.slice(0, Math.max(0, op.length - n + 1)).map((_, i) => op.slice(i, i + n).join(' ')));
+  const copied = new Set<number>();
+  body.forEach((_, i) => { if (seen.has(body.slice(i, i + n).join(' '))) for (let j = i; j < i + n; j++) copied.add(j); });
+  if (body.length && copied.size / body.length > 0.4) return 'ricopia il parere quasi parola per parola, senza aggiungere fatti della notizia né conseguenze pratiche';
+  const min = { linkedin: 70, instagram: 45, medium: 200 }[ch] ?? 0;
+  return body.length < min ? `è troppo corto (${body.length} parole)` : '';
+}
+
 const norm = (n: string) => n.replace(/[.,](?=\d{3}(\D|$))/g, '').replace(',', '.').replace(/[.,]$/, '');
 /** Numeri del contenuto assenti da notizia e parere: possono venire dall'articolo completo, ma vanno controllati prima di pubblicare. */
 export function unverifiedNumbers(out: string, known: string): string[] {

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { cleanText, mdToHtml, parsePost, unverifiedNumbers } from '../web/src/socialText';
+import { cleanText, mdToHtml, parsePost, sourceLabel, unverifiedNumbers, weakness } from '../web/src/socialText';
 import { renderPrompt } from './core';
 import CATALOG from '../seed/news-catalog.json';
 
@@ -22,6 +22,16 @@ describe('cabina social', () => {
   });
   it('segnala solo i numeri assenti dalle fonti', () => {
     expect(unverifiedNumbers('Sono 1.500 aziende, il 37% e 3 regole nel 2026', 'nel 2026 ben 1500 aziende')).toEqual(['37']);
+  });
+  it('riconosce i testi che ricopiano il parere o sono troppo corti', () => {
+    const op = "Secondo me la notizia non è che un agente devia, ma che qualcuno se n'è accorto e lo ha fermato. In azienda molti agenti vanno in produzione senza monitoraggio e senza un modo per bloccarli.";
+    expect(weakness(`${op}\n\nSe ti interessa scrivimi pure.\n\nhttps://a.it/x\n\n#AI`, op, 'linkedin')).toMatch(/ricopia/);
+    expect(weakness('Poche parole nuove.', op, 'linkedin')).toMatch(/corto/);
+    expect(weakness(Array.from({ length: 90 }, (_, i) => `parola${i}`).join(' '), op, 'linkedin')).toBe('');
+  });
+  it('mostra il sito quando la fonte è un aggregatore', () => {
+    expect(sourceLabel('Hacker News (AI >=100 pt)', 'https://www.reuters.com/x')).toBe('reuters.com');
+    expect(sourceLabel('Datapizza', 'https://t.me/x')).toBe('Datapizza');
   });
   it('converte il Markdown e neutralizza l\'HTML', () => {
     expect(mdToHtml('## Titolo\nTesto **forte** <b>\n- uno\n- [due](https://a.it/x)')).toBe('<h2>Titolo</h2>\n<p>Testo <strong>forte</strong> &lt;b&gt;</p>\n<ul><li>uno</li><li><a href="https://a.it/x">due</a></li></ul>');

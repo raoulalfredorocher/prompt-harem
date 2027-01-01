@@ -3,6 +3,7 @@
 // scarica i feed RSS/Atom, filtra, deduplica e aggiorna news.json (ultimi 30 giorni).
 // Nessuna dipendenza e nessun segreto: Node >= 20.
 import { readFile, writeFile } from 'node:fs/promises';
+import { fetchPublic, numericEntity, readLimited } from './net.mjs';
 
 const OUT = process.argv[2] || 'news.json';
 const PROJECT = 'prompt-harem';
@@ -11,7 +12,7 @@ const KEEP_DAYS = 30;
 const MAX_ITEMS = 2000;
 const PER_FEED = 25;
 const UA = 'Mozilla/5.0 (compatible; PromptHaremNews/1.0; +https://prompt-harem.web.app)';
-const AI_RE = /\b(ai|a\.i\.|ia|intelligenza artificiale|artificial intelligence|llm|llms|gpt|chatgpt|openai|anthropic|claude|gemini|deepmind|copilot|machine learning|deep learning|neural|genai|generative|generativa|agent|agenti|agentic|transformer|mistral|llama|nvidia|chatbot|modello linguistico|language model|diffusion|robot|robotica)\b/i;
+export const AI_RE = /(?<![\p{L}\p{N}])(ai|a\.i\.|ia|intelligenz[ae] artificial[ei]|artificial intelligence|llms?|gpts?|chatgpt|openai|anthropic|claude|gemini|deepmind|copilot|machine learning|deep learning|neural|genai|generative|generativ[aoie]|agents?|agent[ei]|agentic|transformers?|mistral|llama|nvidia|chatbots?|modell[oi] linguistic[oi]|language models?|diffusion|robots?|robotics?|robotica)(?![\p{L}\p{N}])/iu;
 
 // Per i profili X personali (filterAI): anche i nomi di prodotti AI che AI_RE non coglie.
 const X_AI_RE = /grok|\bxai\b|\bagi\b|superintelligen|\bgpus?\b|data ?cent|meta ai|llama|neuralink|optimus|prometheus|\bmodel/i;
@@ -21,7 +22,7 @@ const here = (p) => new URL(p, import.meta.url);
 /* ---------- fonti ---------- */
 async function sourcesFromFirestore() {
   const url = `https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(default)/documents:runQuery?key=${API_KEY}`;
-  const body = { structuredQuery: { from: [{ collectionId: 'newsSources' }], where: { fieldFilter: { field: { fieldPath: 'collect' }, op: 'EQUAL', value: { booleanValue: true } } } } };
+  const body = { structuredQuery: { from: [{ collectionId: 'newsSources' }], where: { fieldFilter: { field: { fieldPath: 'collect' }, op: 'EQUAL', value: { booleanValue: true } } }, limit: 200 } };
   const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   if (!r.ok) throw new Error(`Firestore HTTP ${r.status}`);
   const rows = (await r.json()).filter((x) => x.document);
@@ -42,7 +43,7 @@ async function sourcesFromRepo() {
 
 /* ---------- parser RSS/Atom minimale ---------- */
 const ENT = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', hellip: '…', mdash: '—', ndash: '–', rsquo: '’', lsquo: '‘', rdquo: '”', ldquo: '“', egrave: 'è', eacute: 'é', agrave: 'à', ograve: 'ò', ugrave: 'ù', igrave: 'ì' };
-const decode = (s) => s.replace(/&(#x?[0-9a-f]+|\w+);/gi, (m, e) => e[0] === '#' ? String.fromCodePoint(e[1].toLowerCase() === 'x' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10)) : (ENT[e.toLowerCase()] ?? m));
+const decode = (s) => s.replace(/&(#x?[0-9a-f]+|\w+);/gi, (m, e) => e[0] === '#' ? numericEntity(e) : (ENT[e.toLowerCase()] ?? m));
 const unCdata = (s) => s.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1');
 const text = (s) => decode(unCdata(s || '').replace(/<!\[CDATA\[|\]\]>/g, '')).replace(/<[^>]+>/g, ' ').replace(/[\u2010\u2011\u2012]/g, '-').replace(/\s+/g, ' ').trim();
 function tag(xml, names) {
@@ -65,13 +66,26 @@ function image(x, html) {
   return attr(x, 'media:thumbnail', 'url') || attr(x, 'media:content', 'url', (a) => !/medium=["'](video|audio)/i.test(a))
     || attr(x, 'enclosure', 'url', (a) => /type=["']image/i.test(a)) || (decode(unCdata(html)).match(/<img[^>]+src=["']([^"']+)["']/i)?.[1] ?? '');
 }
-export function parseFeed(xml) {
+/** Blocchi <nome ...>...</nome> a costo lineare: la regex equivalente diventa quadratica se i tag non sono chiusi. */
+export function blocksOf(xml, name) {
+  const low = xml.toLowerCase(), open = `<${name}`, close = `</${name}>`, out = [];
+  for (let i = low.indexOf(open); i !== -1; i = low.indexOf(open, i)) {
+    if (!/[\s>]/.test(low[i + open.length] ?? '')) { i += open.length; continue; }
+    const e = low.indexOf(close, i + open.length + 1);
+    if (e === -1) break;
+    out.push(xml.slice(i, e + close.length)); i = e + close.length;
+  }
+  return out;
+}
+/** base = indirizzo del feed: alcuni siti (Stanford AI Lab) usano link relativi. */
+export function parseFeed(xml, base) {
   const atom = /<feed[\s>]/i.test(xml) && !/<rss[\s>]/i.test(xml);
-  const blocks = [...xml.matchAll(atom ? /<entry[\s>][\s\S]*?<\/entry>/gi : /<item[\s>][\s\S]*?<\/item>/gi)].map((m) => m[0]);
+  const blocks = blocksOf(xml, atom ? 'entry' : 'item');
   return blocks.map((x) => {
     const title = text(tag(x, ['title']));
     let link = atom ? (attr(x, 'link', 'href', (a) => !/rel=["'](?!alternate)/i.test(a)) || attr(x, 'link', 'href')) : text(tag(x, ['link'])) || attr(x, 'link', 'href');
     if (!link) { const g = text(tag(x, ['guid'])); if (/^https?:/.test(g)) link = g; }
+    if (base && link && !/^https?:/i.test(link.trim())) try { link = new URL(link.trim(), base).href; } catch { /* link non valido: la voce si scarta */ }
     const raw = tag(x, ['description', 'summary', 'content:encoded', 'content']);
     const full = text(tag(x, ['content:encoded', 'content'])) || text(raw);
     const date = text(tag(x, ['pubDate', 'published', 'updated', 'dc:date']));
@@ -85,8 +99,11 @@ async function collectApify(now, xs) {
   if (!token || process.env.APIFY !== 'on') { console.log('Apify: non attivo in questo giro.'); return null; }
   const sel = JSON.parse(await readFile(here('./selection.json'), 'utf8')).apify;
   const api = 'https://api.apify.com/v2';
-  const lim = await fetch(`${api}/users/me/limits`, { headers: { Authorization: `Bearer ${token}` } }).then((r) => r.json());
-  const spent = Number(lim?.data?.current?.monthlyUsageUsd) || 0;
+  const spending = async () => (await fetch(`${api}/users/me/limits`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(20000) }).then((r) => r.json()))?.data?.current?.monthlyUsageUsd;
+  const spent = await spending();
+  const valid = (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+  // Spesa ignota: meglio un giro senza X che superare il tetto.
+  if (!valid(spent)) throw new Error('spesa del mese non leggibile, giro saltato');
   if (spent >= sel.monthlyCapUsd) { console.log(`Apify: spesa del mese ${spent.toFixed(2)} $ ≥ tetto ${sel.monthlyCapUsd} $, giro saltato.`); return { spent, skipped: true, items: [] }; }
   const accounts = xs.map((s) => ({ h: s.x.toLowerCase(), id: s.id, name: s.name, category: s.category, market: s.market, filterAI: s.filterAI }));
   if (!accounts.length) { console.log('Apify: nessun account X con Raccolta attiva.'); return { spent, items: [] }; }
@@ -97,9 +114,19 @@ async function collectApify(now, xs) {
   const handles = accounts.map((a) => a.h);
   const generic = { ...input, twitterHandles: handles, handles, usernames: handles, startUrls: handles.map((h) => ({ url: `https://x.com/${h}` })), sort: 'Latest', maxTweetsPerUser: sel.maxItemsPerHandle, maxItems: sel.maxItemsPerHandle * handles.length };
   let data = null, used = '';
-  for (const actor of actors) {
+  const stop = Date.now() + 6 * 60e3; // tempo totale per la catena di attori: il resto del job serve ad arricchire e pubblicare
+  for (const [k, actor] of actors.entries()) {
+    // Il tetto per giro vale per tutta la catena: dopo un tentativo si rilegge la spesa e al successivo resta solo la differenza.
+    let budget = sel.maxRunUsd;
+    if (k) {
+      const now = await spending().catch(() => undefined);
+      if (!valid(now)) { console.log('Apify: spesa non leggibile tra un attore e l\'altro, mi fermo'); break; }
+      budget = Math.min(sel.maxRunUsd - (now - spent), sel.monthlyCapUsd - now);
+      if (budget < 0.01) { console.log('Apify: tetto di spesa del giro raggiunto'); break; }
+    }
+    if (stop - Date.now() < 30e3) { console.log('Apify: tempo massimo raggiunto'); break; }
     try {
-      const r = await fetch(`${api}/acts/${actor}/run-sync-get-dataset-items?timeout=280&maxTotalChargeUsd=${sel.maxRunUsd}`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(actor === sel.actor ? input : generic), signal: AbortSignal.timeout(300000) });
+      const r = await fetch(`${api}/acts/${actor}/run-sync-get-dataset-items?timeout=280&maxTotalChargeUsd=${budget.toFixed(3)}`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(actor === sel.actor ? input : generic), signal: AbortSignal.timeout(Math.min(300000, stop - Date.now())) });
       const body = await r.text();
       if (!r.ok) { console.log(`Apify ${actor}: HTTP ${r.status} ${body.slice(0, 160).replace(/\s+/g, ' ')}`); continue; }
       const arr = JSON.parse(body);
@@ -111,8 +138,9 @@ async function collectApify(now, xs) {
   console.log(`Apify: attore usato ${used}`);
   const by = new Map(accounts.map((a) => [a.h, a]));
   const items = data.map((t) => ({ ...t, url: t.url || t.twitterUrl, text: t.text || t.full_text, createdAt: t.createdAt || t.created_at, author: t.author || { userName: t.user?.screen_name || t.username || t.userName, name: t.user?.name } }))
-    .filter((t) => t.url && t.text && !t.isRetweet && !t.isReply && !t.retweeted_status).map((t) => {
-    const a = by.get(String(t.author?.userName || '').toLowerCase()) || { id: 'x', name: t.author?.name || 'X', category: 'X / Twitter', market: '' };
+    .filter((t) => /^https:\/\/(x|twitter)\.com\//.test(t.url ?? '') && t.text && !t.isRetweet && !t.isReply && !t.retweeted_status).map((t) => {
+    const a = by.get(String(t.author?.userName || t.author?.username || t.author?.screen_name || '').toLowerCase());
+    if (!a) return null; // autore fuori dalle fonti attive: uscirebbe comunque dall'archivio al giro dopo
     const text = t.text.replace(/https:\/\/t\.co\/\S+/g, '').replace(/\s+/g, ' ').trim();
     const media = (t.extendedEntities?.media || t.entities?.media || t.media || [])[0];
     if (a.filterAI && !AI_RE.test(text) && !X_AI_RE.test(text)) return null;
@@ -196,15 +224,24 @@ function normUrl(u) {
     return (x.host.replace(/^www\./, '') + x.pathname.replace(/\/$/, '') + (x.search || '')).toLowerCase();
   } catch { return u; }
 }
-const normTitle = (t) => t.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, ' ').trim();
+const normTitle = (t) => t.toLowerCase().normalize('NFKD').replace(/\p{M}+/gu, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+const TITLE_DUP_MS = 72 * 3600e3; // oltre le 72 ore lo stesso titolo è una rubrica ricorrente, non un duplicato
 const hash = (s) => { let h = 2166136261; for (const c of s) { h ^= c.codePointAt(0); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); };
 const cut = (s, n) => (s.length > n ? s.slice(0, s.lastIndexOf(' ', n) > n * 0.6 ? s.lastIndexOf(' ', n) : n) + '…' : s);
 
+/** Un secondo tentativo per gli errori passeggeri (rete o server). */
 async function get(url) {
+  try { return await getOnce(url); } catch (e) {
+    if (!/fetch failed|HTTP 5|timeout|aborted/i.test(e.message)) throw e;
+    await new Promise((r) => setTimeout(r, 3000));
+    return getOnce(url);
+  }
+}
+async function getOnce(url) {
   const ctl = AbortSignal.timeout(20000);
-  const r = await fetch(url, { headers: { 'User-Agent': UA, Accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.8' }, signal: ctl, redirect: 'follow' });
+  const r = await fetchPublic(url, { headers: { 'User-Agent': UA, Accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.8' }, signal: ctl });
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
-  return r.text();
+  return readLimited(r);
 }
 
 /** Feed da una pagina HTML (blog, canale YouTube): segue il <link rel="alternate"> RSS/Atom dichiarato dalla pagina. */
@@ -222,25 +259,26 @@ async function main() {
   let sources, origin = 'firestore';
   try { sources = await sourcesFromFirestore(); } catch (e) { console.log(`Fonti da Firestore non leggibili (${e.message}).`); }
   if (!sources?.length) { sources = await sourcesFromRepo(); origin = 'selection.json'; }
-  // Se in Firestore non c'è ancora nessun account X attivo (selezione non applicata), usa quelli di selection.json.
-  let xs = sources.filter((s) => s.x);
-  if (!xs.length) xs = (await sourcesFromRepo()).filter((s) => s.x);
+  // Gli account X (a pagamento) solo dall'elenco di Firestore: quello di riserva non sa quali Raoul ha spento.
+  const xs = origin === 'firestore' ? sources.filter((s) => s.x) : [];
   console.log(`Fonti attive: ${sources.length} (da ${origin}), di cui ${xs.length} account X`);
 
   let prev = { items: [] };
   try { prev = JSON.parse(await readFile(OUT, 'utf8')); } catch { /* primo giro */ }
   // Le notizie delle fonti spente escono dall'archivio.
   const active = new Set([...sources, ...xs].map((s) => s.id));
-  prev.items = prev.items.filter((i) => active.has(i.sourceId));
+  // Solo se l'elenco viene da Firestore: la riserva nel repo non conosce le fonti aggiunte da Raoul.
+  if (origin === 'firestore') prev.items = prev.items.filter((i) => active.has(i.sourceId));
   const now = Date.now();
   const since = now - KEEP_DAYS * 864e5;
   const seen = new Map(prev.items.map((i) => [normUrl(i.url), i]));
-  const titles = new Set(prev.items.map((i) => normTitle(i.title)));
+  const titles = new Map(prev.items.map((i) => [normTitle(i.title), Date.parse(i.date)]));
+  const undated = prev.undated ?? {}; // prima volta in cui si è vista una notizia senza data
   const report = [];
   let added = 0;
 
   const jobs = sources.flatMap((s) => s.feeds.map((f) => ({ s, f })));
-  const results = await Promise.allSettled(jobs.map(async ({ s, f }) => ({ s, f, items: /^https:\/\/t\.me\/s\//.test(f) ? parseTelegram(await get(f)) : parseFeed(await getFeed(f)) })));
+  const results = await Promise.allSettled(jobs.map(async ({ s, f }) => ({ s, f, items: /^https:\/\/t\.me\/s\//.test(f) ? parseTelegram(await get(f)) : parseFeed(await getFeed(f), f) })));
   results.forEach((r, k) => {
     const { s, f } = jobs[k];
     if (r.status === 'rejected') { report.push({ source: s.name, feed: f, ok: false, error: String(r.reason?.message || r.reason) }); return; }
@@ -248,14 +286,16 @@ async function main() {
     const sorted = r.value.items.map((it) => ({ it, t: Date.parse(it.date) || 0 })).sort((a, b) => b.t - a.t).map((x) => x.it);
     for (const it of sorted.slice(0, PER_FEED)) {
       const t = Date.parse(it.date);
-      const ts = Number.isFinite(t) ? Math.min(t, now) : now;
+      const first = hash(normUrl(it.link));
+      if (!Number.isFinite(t)) undated[first] ??= seen.has(normUrl(it.link)) ? Date.parse(seen.get(normUrl(it.link)).date) : now;
+      const ts = Number.isFinite(t) ? Math.min(t, now) : undated[first];
       if (ts < since) continue;
       if (s.filterAI && !AI_RE.test(`${it.title} ${it.excerpt.slice(0, 400)}`)) continue;
       const key = normUrl(it.link);
       const nt = normTitle(it.title);
-      if (seen.has(key) || titles.has(nt)) continue;
+      if (seen.has(key) || (nt && titles.has(nt) && Math.abs(titles.get(nt) - ts) <= TITLE_DUP_MS)) continue;
       const item = { id: hash(key), title: cut(it.title, 220), url: it.link, source: s.name, sourceId: s.id, category: s.category, market: s.market, date: new Date(ts).toISOString(), excerpt: cut(it.excerpt, 320), image: /^https:\/\//.test(it.image) ? it.image : '', lang: detectLang(`${it.title} ${it.excerpt}`), readMin: it.words >= 150 ? Math.max(1, Math.round(it.words / 220)) : null, collectedAt: new Date(now).toISOString() };
-      seen.set(key, item); titles.add(nt); n++; added++;
+      seen.set(key, item); titles.set(nt, ts); n++; added++;
     }
     report.push({ source: s.name, feed: f, ok: true, found: r.value.items.length, added: n });
   });
@@ -276,7 +316,7 @@ async function main() {
 
   const items = cluster([...seen.values()].map((i) => ({ ...i, title: i.title.replace(/[\u2010\u2011\u2012]/g, '-') })).filter((i) => Date.parse(i.date) >= since).sort((a, b) => b.date.localeCompare(a.date)).slice(0, MAX_ITEMS))
     .map((i) => ({ ...i, lang: i.lang || detectLang(`${i.title} ${i.excerpt}`), kwCategories: keywordCategories(`${i.title} ${i.excerpt}`) }));
-  const out = { updatedAt: new Date(now).toISOString(), origin, sources: sources.length, added, apifySpentUsd: apify?.spent ?? null, picks: prev.picks ?? {}, picksV: prev.picksV, items, report };
+  const out = { updatedAt: new Date(now).toISOString(), origin, sources: sources.length, added, apifySpentUsd: apify?.spent ?? null, picks: prev.picks ?? {}, picksV: prev.picksV, digest: prev.digest, enrichment: prev.enrichment, undated, items, report };
   await writeFile(OUT, JSON.stringify(out, null, 1));
   for (const r of report) console.log(`${r.ok ? '✓' : '✗'} ${r.source} — ${r.feed} ${r.ok ? `(${r.found} letti, ${r.added} nuovi)` : r.error}`);
   console.log(`Nuove notizie: ${added}. Totale in archivio: ${items.length}.`);

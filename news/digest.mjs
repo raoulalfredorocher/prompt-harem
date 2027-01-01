@@ -15,6 +15,14 @@ export function companyOf(n) {
   return COMPANIES.find(([, re]) => re.test(e))?.[0] ?? e;
 }
 
+/** Tutte le aziende citate da titolo, fonte ed entità. */
+export function companiesOf(n) {
+  const names = (n.ai?.entities ?? []).filter((x) => /azienda/i.test(x.type)).map((x) => x.name);
+  const text = [n.ai?.titleIt, n.title, n.source, ...names].filter(Boolean).join(' | ');
+  const known = COMPANIES.filter(([, re]) => re.test(text)).map(([c]) => c);
+  return new Set([...known, ...names.filter((x) => !COMPANIES.some(([, re]) => re.test(x))).map((x) => x.toLowerCase().trim())]);
+}
+
 const GENERIC = new Set(['ai', 'n', 'a', 'the', 'of', 'and', 'for', 'model', 'models', 'new']);
 const tokens = (n) => new Set(String(n.event ?? '').toLowerCase().split(/[^a-z0-9.]+/).filter((t) => t && !GENERIC.has(t)));
 /** Stesso evento: stesso nome o stesso gruppo di titoli; per la stessa azienda basta un nome contenuto nell'altro ("audio 4" e "audio 4 live"). */

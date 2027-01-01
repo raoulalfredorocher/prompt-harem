@@ -1,6 +1,28 @@
 {
   "note": "Fonti attive per la raccolta automatica (numero di riga della tabella Le fonti). Le righe X / Twitter senza feed si leggono con Apify. Applicate dall'app all'apertura; poi si modificano dall'interfaccia.",
-  "version": 4,
+  "version": 5,
+  "apify": {
+    "note": "Account X letti con Apify (solo giro delle 03:20 UTC e avvio manuale): sono le righe X / Twitter con Raccolta attiva. Per i profili con filterAI si tengono solo i post sull'AI. Tetto: si salta il giro se la spesa Apify del mese supera monthlyCapUsd.",
+    "actor": "fastcrawler~tweet-x-twitter-scraper-0-05-1k-pay-per-result-v2",
+    "maxItemsPerHandle": 20,
+    "maxRunUsd": 0.15,
+    "monthlyCapUsd": 4,
+    "fallbackActors": [
+      "clearcaption~x-tweet-scraper-complete",
+      "xquik~x-tweet-scraper",
+      "cryptosignals~twitter-scraper",
+      "kaitoeasyapi~twitter-x-data-tweet-scraper-pay-per-result-cheapest"
+    ]
+  },
+  "feedFixesNote": "Indirizzi dismessi dai siti (controllati il 2027-01-01): al passaggio alla versione 5 l'app li sostituisce o li toglie, senza toccare le altre scelte fatte dall'interfaccia. Stringa vuota = nessun feed pubblico trovato.",
+  "feedFixes": {
+    "https://epoch.ai/feed.xml": "https://epochai.substack.com/feed",
+    "https://epoch.ai/gradient-updates/feed.xml": "",
+    "https://qwenlm.github.io/blog/": "https://qwenlm.github.io/blog/index.xml",
+    "https://hai.stanford.edu/news/rss.xml": "",
+    "https://api-docs.deepseek.com/news/": "",
+    "https://datapizza.tech/it/blog/": ""
+  },
   "sources": [
     {
       "n": 1,
@@ -60,7 +82,6 @@
     {
       "n": 9,
       "feeds": [
-        "https://hai.stanford.edu/news/rss.xml",
         "http://ai.stanford.edu/blog/feed.xml"
       ]
     },
@@ -79,8 +100,7 @@
     {
       "n": 13,
       "feeds": [
-        "https://epoch.ai/feed.xml",
-        "https://epoch.ai/gradient-updates/feed.xml"
+        "https://epochai.substack.com/feed"
       ]
     },
     {
@@ -158,21 +178,17 @@
     },
     {
       "n": 15,
-      "feeds": [
-        "https://api-docs.deepseek.com/news/"
-      ]
+      "feeds": []
     },
     {
       "n": 16,
       "feeds": [
-        "https://qwenlm.github.io/blog/"
+        "https://qwenlm.github.io/blog/index.xml"
       ]
     },
     {
       "n": 77,
-      "feeds": [
-        "https://datapizza.tech/it/blog/"
-      ]
+      "feeds": []
     },
     {
       "n": 116,
@@ -273,18 +289,5 @@
       "feeds": [],
       "filterAI": true
     }
-  ],
-  "apify": {
-    "note": "Account X letti con Apify (solo giro delle 04:30 UTC e avvio manuale): sono le righe X / Twitter con Raccolta attiva. Per i profili con filterAI si tengono solo i post sull'AI. Tetto: si salta il giro se la spesa Apify del mese supera monthlyCapUsd.",
-    "actor": "fastcrawler~tweet-x-twitter-scraper-0-05-1k-pay-per-result-v2",
-    "maxItemsPerHandle": 20,
-    "maxRunUsd": 0.15,
-    "monthlyCapUsd": 4,
-    "fallbackActors": [
-      "clearcaption~x-tweet-scraper-complete",
-      "xquik~x-tweet-scraper",
-      "cryptosignals~twitter-scraper",
-      "kaitoeasyapi~twitter-x-data-tweet-scraper-pay-per-result-cheapest"
-    ]
-  }
+  ]
 }

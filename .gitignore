@@ -7,3 +7,6 @@ dist/
 *.log
 service-account*.json
 *.tsbuildinfo
+*.deploy.rules
+firebase.deploy.json
+firestore-debug.log
